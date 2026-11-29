@@ -5,6 +5,7 @@ backend:
   url: ${WRAPLINK_BACKEND_URL}
   control_key: ${NETWORK_CONTROL_KEY}
   usage_outbox_dir: "${EDGE_USAGE_OUTBOX_DIR}"
+  route_usage_enabled: ${EDGE_ROUTE_USAGE_ENABLED}
   usage_ingest_key: "${NETWORK_USAGE_INGEST_KEY}"
   route_public_ips: []
 agent:

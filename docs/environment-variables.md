@@ -348,7 +348,7 @@ docker compose -f compose.yml -f compose.prod.yml config --format json | python3
 After ensuring the agent endpoint is reachable, recreate DNS Control with `docker compose -f compose.yml -f compose.prod.yml up -d --no-deps --force-recreate dns-control` and test `POST /api/v1/dns/resolve-records`. The DNS Control container may not include a shell; use Compose config or `docker inspect` for diagnostics.
 
 
-## Edge SNI usage reporting
+## Edge usage reporting
 
 Set `EDGE_USAGE_OUTBOX_DIR=/var/lib/edge-agent/usage` and set the edge host's
 `NETWORK_USAGE_INGEST_KEY` to the central Backend's usage ingestion secret.
@@ -357,4 +357,8 @@ Rebuild the Edge Agent after updating its image and configuration. SNI must
 be enabled on the agent. In the default mode, measurements are queued when a
 proxied session ends. The sender retries from the durable outbox.
 
-Full Route forwarding traffic is currently outside the SNI usage pipeline.
+For Full Route, set `EDGE_ROUTE_USAGE_ENABLED=true` on a dedicated route edge
+after applying Backend migration `000102` and upgrading Backend. Keep the
+outbox and usage key configured. The agent samples forwarding counters every
+10 seconds. Backend can reject intervals that cross an entitlement change.
+Check the edge logs for collection and delivery failures.
