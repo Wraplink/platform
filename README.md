@@ -76,7 +76,7 @@ Replace `admin@example.com` in the SQL with your configured email. This checks t
 ### Limitations requiring site-specific configuration
 
 - The DNS node advertises `NODE_PUBLIC_IP`; the default `127.0.0.1` is only appropriate for local testing.
-- DNS Control needs a securely shared agent token; ensure Edge Agent uses the matching dedicated `DNS_CONTROL_AGENT_TOKEN` on the edge host. `DNS_CONTROL_API_TOKEN` is the separate HTTP API client credential.
+- DNS Control needs a securely shared agent token; ensure Edge Agent uses the matching dedicated `DNS_CONTROL_AGENT_TOKEN` on the edge host. `DNS_CONTROL_API_TOKEN` is shared by Backend and DNS Control for automatic Full Route IPv4 lookups.
 - Real Edge Agent full-route forwarding requires assigning IP addresses to the host and configuring capacities/routes correctly.
 - Production app readiness, live external DNS behavior, TLS proxying, NAT/iptables/nftables interactions and end-to-end smoke tests must be verified on the actual servers.
 
@@ -163,5 +163,11 @@ set +a
 Use `--skip-certbot` **only if** the existing `letsencrypt/live/wraplink-control-api/` certificate and private key are present. Without this flag the script performs an HTTP-01 probe and requests a certificate; set `LE_EMAIL` and ensure public port 80 reachability for that path. The script checks Nginx configuration and reloads Nginx; if validation or reload fails, investigate before retrying. Check the generated `nginx/generated/api-vhosts/control-api.conf` for all expected `allow` entries and `deny all`.
 
 On each **edge host**, set `DNS_CONTROL_AGENT_TOKEN` to the registration credential expected by DNS Control; do not reuse `DNS_CONTROL_API_TOKEN` unless the server is explicitly configured to accept the same value. Keep tokens in private `.env` files and never commit them. Retry agent registration and confirm fresh heartbeat/registration state. A 403 from Nginx typically indicates source-IP allowlist rejection; a 401 from the upstream API indicates an authentication failure. Review both layers rather than weakening either.
+
+### Full Route waits while an edge agent is online
+
+For an **Automatic DNS** policy, Backend must resolve the destination IPv4 before allocating an agent IP. If Backend logs `route destination DNS lookup failed` with HTTP 401, deploy the updated DNS Control image and Platform configuration. Backend's `network.dns-control-token` and DNS Control's `api.origin_ipv4_token` both read `DNS_CONTROL_API_TOKEN` from the central `.env`. Recreate DNS Control so it loads the setting. Existing agents keep using `DNS_CONTROL_AGENT_TOKEN`.
+
+With a free, recently reported edge IPv4, Backend retries allocation on its next reconciliation. Refresh **Domain resolution policies** and check that the route has an allocated IP. DNS activation follows the agent's forwarding acknowledgment.
 
 See [environment variables](docs/environment-variables.md) for the complete settings reference.
