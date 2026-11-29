@@ -11,7 +11,7 @@ This is the operator reference for the **central platform**, **standalone Backen
 | `DNS_CONTROL_AGENT_TOKEN` | `DNS_CONTROL_AGENT_TOKEN` (agent.token) | Used by Edge Agent registration (`config/edge-agent.yml`) | DNS Control agent-registration credential. **Do not assume it equals** `DNS_CONTROL_API_TOKEN`. Confirm the actual endpoint authentication and provision accordingly. |
 | `DNS_CONTROL_API_URL` | DNS Control `API_LISTEN` plus reverse proxy | `DNS_CONTROL_API_URL` | URL points **to** DNS Control, not to Backend. Central Compose uses `http://dns-control:8080`; remote Edge uses `https://dns-api.wraplink.ir`. |
 | Backend's own HTTP address | `WRAPLINK_BACKEND_URL` | `WRAPLINK_BACKEND_URL` | Both services point to Backend. Central Compose uses `http://backend:7080`; standalone hosts use a reachable HTTPS URL such as `https://api.wraplink.ir`. |
-| `NETWORK_USAGE_INGEST_KEY` | Not referenced in tracked YAML | Not referenced in tracked YAML | Backend traffic-report ingestion secret. Do not substitute the control key; verify traffic-report sender integration separately. |
+| `NETWORK_USAGE_INGEST_KEY` | — | `NETWORK_USAGE_INGEST_KEY` | Matching dedicated secret for Backend and the Edge Agent usage sender. |
 | `WRAPLINK_ALERT_INGEST_KEY` | `WRAPLINK_ALERT_INGEST_KEY` (Compose runtime) | Optional sender integration | Shared alert-ingest authentication. Distinct from control and usage keys. |
 | `NODE_ID` / `NODE_REGION` / `NODE_PUBLIC_IP` | Same variable names | `EDGE_AGENT_ID` / `EDGE_AGENT_REGION` / `EDGE_PUBLIC_IP` | Independent identities and advertised addresses; **not shared values**. Each node ID must be unique and each advertised IP reachable. |
 | `APP_ENV` | `WRAPLINK_ENVIRONMENT` via Compose | N/A | Central Compose maps `APP_ENV` into DNS Control environment for alert/runtime behavior. |
@@ -346,3 +346,15 @@ docker compose -f compose.yml -f compose.prod.yml config --format json | python3
 ```
 
 After ensuring the agent endpoint is reachable, recreate DNS Control with `docker compose -f compose.yml -f compose.prod.yml up -d --no-deps --force-recreate dns-control` and test `POST /api/v1/dns/resolve-records`. The DNS Control container may not include a shell; use Compose config or `docker inspect` for diagnostics.
+
+
+## Edge SNI usage reporting
+
+Set `EDGE_USAGE_OUTBOX_DIR=/var/lib/edge-agent/usage` and set the edge host's
+`NETWORK_USAGE_INGEST_KEY` to the central Backend's usage ingestion secret.
+The edge Compose service mounts a persistent volume at the outbox path.
+Rebuild the Edge Agent after updating its image and configuration. SNI must
+be enabled on the agent. In the default mode, measurements are queued when a
+proxied session ends. The sender retries from the durable outbox.
+
+Full Route forwarding traffic is currently outside the SNI usage pipeline.
