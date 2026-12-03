@@ -2,7 +2,7 @@
 # Read-only preflight for DNS query audit reporting.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
-compose=(docker compose --env-file .env -f compose.yml -f compose.prod.yml)
+compose=(docker compose --env-file .env -f compose.yml -f compose.prod.yml -f compose.dns.yml)
 fail=0
 check() {
   local name="$1"; shift

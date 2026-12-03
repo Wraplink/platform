@@ -3,10 +3,11 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:-dev}"
 case "$mode" in
-  dev) override=compose.dev.yml ;;
-  prod) override=compose.prod.yml ;;
-  edge) override=compose.edge.yml ;;
-  *) echo "Usage: bash scripts/deploy.sh [dev|prod|edge]" >&2; exit 2 ;;
+  dev) files=(-f compose.yml -f compose.dev.yml -f compose.dns.yml) ;;
+  prod) files=(-f compose.yml -f compose.prod.yml) ;;
+  dns) files=(-f compose.yml -f compose.dns.yml) ;;
+  edge) files=(-f compose.edge.yml) ;;
+  *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge]" >&2; exit 2 ;;
 esac
 if [[ ! -f .env ]]; then echo "First run: bash scripts/init-env.sh" >&2; exit 1; fi
 if [[ "$mode" == prod ]]; then
@@ -18,8 +19,8 @@ if [[ "$mode" == prod && ! -s nginx/generated/default.conf ]]; then
   # Do not inspect root-owned certificate directories from the host account.
   bash scripts/setup-ssl.sh
 fi
-if [[ "$mode" == edge ]]; then
-  docker compose --env-file .env -f "$override" up -d --build
+if [[ "$mode" == dns ]]; then
+  docker compose --env-file .env "${files[@]}" up -d --build --no-deps dns-control
 else
-  docker compose --env-file .env -f compose.yml -f "$override" up -d --build
+  docker compose --env-file .env "${files[@]}" up -d --build
 fi

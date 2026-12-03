@@ -13,7 +13,7 @@ bash scripts/checkout.sh
 bash scripts/init-env.sh
 # Check .env values, especially NODE_PUBLIC_IP
 bash scripts/deploy.sh dev
-docker compose -f compose.yml -f compose.dev.yml ps
+docker compose -f compose.yml -f compose.dev.yml -f compose.dns.yml ps
 ```
 
 Web: http://localhost:3000; backend http://localhost:7080. Public DNS forwards UDP/TCP 53 to DNS Control (development only as configured).
@@ -24,6 +24,7 @@ Services are cloned into `services/` (ignored by Git). For a single-host product
 # Set APP_ENV=production, SECURE_COOKIES=true,
 # FRONTEND_URL=https://wraplink.ir in .env
 bash scripts/deploy.sh prod
+bash scripts/deploy.sh dns
 ```
 
 Production publishes Web, Backend and the DNS API on loopback, but DNS port 53 publicly. Nginx is included in production Compose for TLS offload and forwards requests to Web over the private Docker network. Before the first production start, obtain a certificate using `bash scripts/issue-cert.sh wraplink.ir ops@example.com` (replace with your actual email), and ensure the domain points to the server and TCP port 80 is reachable. Nginx will fail to start without certificate files. The current configuration targets `wraplink.ir`; adjust the Nginx configuration and certificate issuance for additional hostnames. Automate certificate renewal and Nginx reload before production use. Do not publicly expose the backend control APIs or DNS API. Review ACLs, firewall, TLS, backups, and secrets before internet exposure. Production is a **starting configuration, not a hardened, fully tested production deployment**.
@@ -31,6 +32,16 @@ Production publishes Web, Backend and the DNS API on loopback, but DNS port 53 p
 ### Restricted-network outbound proxy (Debian 13)
 
 For a persistent SSH SOCKS5 tunnel and separate configuration of **APT**, **Git**, **Docker image builds**, **Docker daemon pulls**, and runtime containers, see the [outbound proxy runbook](docs/proxy.md). The runbook includes the unprivileged `wraplink` systemd service, SSH host-key verification, restart diagnostics, proxy security, and rollback steps. Docker daemon pulls require a compatible HTTP CONNECT proxy/bridge; do not assume the mail image's SOCKS5 build arguments configure the daemon.
+
+### DNS Control deployment
+
+Run `bash scripts/deploy.sh dns` on the central host after the backend is running. It loads `compose.yml` and `compose.dns.yml` and starts only DNS Control. The existing private Docker network and `dnsqueryspool` volume are shared with the central project. Development loads the DNS file automatically through `bash scripts/deploy.sh dev`.
+
+Use all three files when inspecting or stopping the entire production stack:
+
+```bash
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml ps
+```
 
 ### Edge host
 
@@ -87,6 +98,7 @@ Nginx publishes TCP 80/443, redirects normal HTTP traffic to HTTPS, and proxies 
 ```bash
 bash scripts/issue-cert.sh wraplink.ir admin@example.com
 bash scripts/deploy.sh prod
+bash scripts/deploy.sh dns
 ```
 
 The issuance script uses a standalone ACME HTTP-01 challenge and needs exclusive access to port 80. Stop other port-80 listeners first. Renew certificates with Certbot and reload Nginx (`docker compose -f compose.yml -f compose.prod.yml exec nginx nginx -s reload`); renewal automation is not included yet. Do not publish DNS Control's administrative API publicly. Set `FRONTEND_URL=https://wraplink.ir`, `APP_ENV=production`, and `SECURE_COOKIES=true` in `.env`.

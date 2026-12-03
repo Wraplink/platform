@@ -1,6 +1,6 @@
 # WrapLink environment variables and cross-service relationships
 
-This is the operator reference for the **central platform**, **standalone Backend**, **DNS Control**, and **Edge Agent**. Based on the tracked `compose.yml`, `compose.prod.yml`, `.env.example`, and service YAML templates. A variable in `.env` is **not** automatically available inside a container: it must be passed by `env_file` or `environment`. Compose substitutes its own YAML; Go applications expand `${NAME}` placeholders in their mounted configuration files.
+This is the operator reference for the **central platform**, **standalone Backend**, **DNS Control**, and **Edge Agent**. Based on the tracked `compose.yml`, `compose.prod.yml`, `compose.dns.yml`, `.env.example`, and service YAML templates. A variable in `.env` is **not** automatically available inside a container: it must be passed by `env_file` or `environment`. Compose substitutes its own YAML; Go applications expand `${NAME}` placeholders in their mounted configuration files.
 
 ## 1. Critical cross-project mappings
 
@@ -166,14 +166,14 @@ DNS query reporting is **opt-in**. The Backend ingestion endpoint (Backend PR #8
 | `WRAPLINK_DNS_QUERY_SPOOL_DIR` | `/var/lib/wraplink/dns-query-spool` | Disk directory used for batch persistence; central Compose sets this automatically |
 | `WRAPLINK_DNS_QUERY_SPOOL_MAX_BYTES` | `67108864` (64 MiB) | Maximum retained batch payload bytes; must be a positive integer |
 
-The central Compose file mounts the **`dnsqueryspool` named volume** at `/var/lib/wraplink/dns-query-spool`. This volume survives container recreation, but **not** `docker compose down -v` or explicit volume removal. Do not mount the spool on ephemeral container storage. Confirm that the DNS-Control process can write to the directory before enabling reporting.
+`compose.dns.yml` mounts the **`dnsqueryspool` named volume** at `/var/lib/wraplink/dns-query-spool`. This volume survives container recreation, but **not** `docker compose down -v` or explicit volume removal. Do not mount the spool on ephemeral container storage. Confirm that the DNS-Control process can write to the directory before enabling reporting.
 
 To opt in after rollout, set `WRAPLINK_DNS_QUERY_REPORT_ENABLED=true` in the platform `.env` and recreate DNS-Control. To inspect the mount without printing secrets, run:
 
 ```bash
-docker compose -f compose.yml -f compose.prod.yml config --quiet
-docker compose -f compose.yml -f compose.prod.yml ps dns-control
-docker compose -f compose.yml -f compose.prod.yml logs --tail=100 dns-control
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml config --quiet
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml ps dns-control
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml logs --tail=100 dns-control
 docker volume ls --filter name=dnsqueryspool
 ```
 
@@ -204,7 +204,7 @@ DNS query reporting must be enabled only after the Backend ingestion migration a
 2. Deploy DNS-Control with the persistent `dnsqueryspool` volume. Confirm the directory is writable by the DNS-Control container user; preserve the volume across container recreations.
 3. Enable reporting for one controller only, then issue an ordinary DNS query and a query for a managed domain. Verify both DNS responses succeed.
 4. In Admin → Network → DNS Queries, verify that both queries appear with the expected controller, query name, response code, and resolution mode. Check managed/unmanaged filtering, search, pagination, and registering an unmanaged domain into the managed list.
-5. Check `docker compose -f compose.yml -f compose.prod.yml logs --tail=200 dns-control` for `dns query reporting stats`. Verify `delivered` increases and `pending` returns toward zero. Investigate `dropped` or `failed_batches` growth.
+5. Check `docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml logs --tail=200 dns-control` for `dns query reporting stats`. Verify `delivered` increases and `pending` returns toward zero. Investigate `dropped` or `failed_batches` growth.
 6. In staging, temporarily interrupt Backend ingestion, issue queries, and verify persisted JSON batches appear in the spool. Recreate only the DNS-Control container **without removing volumes**, restore Backend, and verify replay delivers the original event IDs without duplicate history rows.
 7. Confirm that HTTP 401/403 failures retain batches for retry, that authorization recovery replays them, and that corrupt batches are quarantined as `.json.corrupt` for operator review.
 8. Roll out to other controllers only after the single-controller checks pass. Monitor both logical spool quota and actual filesystem free space.
@@ -218,13 +218,13 @@ From the Platform checkout on the production host, use the existing deployment p
 Before enabling reporting, validate the effective Compose configuration without exposing resolved secrets:
 
 ```bash
-docker compose -f compose.yml -f compose.prod.yml config --quiet
-docker compose -f compose.yml -f compose.prod.yml ps backend dns-control web
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml config --quiet
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml ps backend dns-control web
 docker volume ls --filter name=dnsqueryspool
-docker compose -f compose.yml -f compose.prod.yml logs --tail=100 backend dns-control
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml logs --tail=100 backend dns-control
 ```
 
-Confirm that the Backend DNS query migration has been applied, the DNS controller is registered, the control key matches, and the DNS-Control container can write to its spool mount. Then set `WRAPLINK_DNS_QUERY_REPORT_ENABLED=true` in the production `.env` and recreate **only** the DNS-Control service using the standard deployment procedure. Do not use `docker compose down -v`.
+Confirm that the Backend DNS query migration has been applied, the DNS controller is registered, the control key matches, and the DNS-Control container can write to its spool mount. Then set `WRAPLINK_DNS_QUERY_REPORT_ENABLED=true` in the production `.env` and recreate **only** the DNS-Control service with `bash scripts/deploy.sh dns`. Do not use `docker compose down -v`.
 
 If ingestion errors, unexpected drops, or storage pressure occur, set `WRAPLINK_DNS_QUERY_REPORT_ENABLED=false` and recreate DNS-Control. **Preserve the `dnsqueryspool` volume** and investigate before re-enabling. Disabling reporting stops new capture; it does not by itself delete persisted batches. Never publish `docker compose config` output, environment values, or HTTP authorization headers in incident logs.
 
@@ -342,10 +342,10 @@ and [Edge Agent setup](https://github.com/Wraplink/edge-agent/blob/main/docs/new
 Do not expose the agent's origin DNS listener to the public internet without network access controls and authentication. Rotate any token exposed in logs or chats on both hosts. To verify configuration without printing secrets:
 
 ```bash
-docker compose -f compose.yml -f compose.prod.yml config --format json | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["dns-control"]["environment"]; print("Origin URL:", e.get("DNS_ORIGIN_AGENT_URL") or "disabled"); print("Origin token configured:", bool(e.get("DNS_ORIGIN_AGENT_TOKEN")))'
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml config --format json | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["dns-control"]["environment"]; print("Origin URL:", e.get("DNS_ORIGIN_AGENT_URL") or "disabled"); print("Origin token configured:", bool(e.get("DNS_ORIGIN_AGENT_TOKEN")))'
 ```
 
-After ensuring the agent endpoint is reachable, recreate DNS Control with `docker compose -f compose.yml -f compose.prod.yml up -d --no-deps --force-recreate dns-control` and test `POST /api/v1/dns/resolve-records`. The DNS Control container may not include a shell; use Compose config or `docker inspect` for diagnostics.
+After ensuring the agent endpoint is reachable, recreate DNS Control with `docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml up -d --no-deps --force-recreate dns-control` and test `POST /api/v1/dns/resolve-records`. The DNS Control container may not include a shell; use Compose config or `docker inspect` for diagnostics.
 
 
 ## Edge usage reporting

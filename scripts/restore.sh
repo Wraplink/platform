@@ -11,7 +11,7 @@ backup="$(realpath "$1")"
 set -a
 source ./.env
 set +a
-COMPOSE=(docker compose -f compose.yml -f compose.prod.yml)
+COMPOSE=(docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml)
 echo "WARNING: Restore overwrites production PostgreSQL and selected persistent volumes."
 echo "Stop application writers before restoring. PostgreSQL must remain running."
 read -r -p "Type RESTORE to continue: " answer
