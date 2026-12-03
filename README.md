@@ -178,8 +178,8 @@ On each **edge host**, set `DNS_CONTROL_AGENT_TOKEN` to the registration credent
 
 ### Full Route waits while an edge agent is online
 
-For an **Automatic DNS** policy, Backend must resolve the destination IPv4 before allocating an agent IP. If Backend logs `route destination DNS lookup failed` with HTTP 401, deploy the updated DNS Control image and Platform configuration. Backend's `network.dns-control-token` and DNS Control's `api.origin_ipv4_token` both read `DNS_CONTROL_API_TOKEN` from the central `.env`. Recreate DNS Control so it loads the setting. Existing agents keep using `DNS_CONTROL_AGENT_TOKEN`.
+For an **Automatic DNS** policy, Backend resolves the destination IPv4 and IPv6 records before allocating an agent IP in a matching family. If Backend logs `route destination DNS lookup failed` with HTTP 401, deploy the updated DNS Control image and Platform configuration. Backend's `network.dns-control-token` and DNS Control's `api.origin_ipv4_token` both read `DNS_CONTROL_API_TOKEN` from the central `.env`. Recreate DNS Control so it loads the setting. Existing agents keep using `DNS_CONTROL_AGENT_TOKEN`.
 
-With a free, recently reported edge IPv4, Backend retries allocation on its next reconciliation. Refresh **Domain resolution policies** and check that the route has an allocated IP. DNS activation follows the agent's forwarding acknowledgment.
+With a free, recently reported edge IP in the destination family, Backend retries allocation on its next reconciliation. Refresh **Domain resolution policies** and check that the route has an allocated IP. DNS activation follows the agent's forwarding acknowledgment.
 
 See [environment variables](docs/environment-variables.md) for the complete settings reference.
