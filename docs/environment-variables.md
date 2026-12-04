@@ -34,6 +34,7 @@ This is the operator reference for the **central platform**, **standalone Backen
 | `PAYMENTS_DEV_SETTLEMENT_KEY` | Backend payments.dev-settlement-key | Development-only settlement | Optional; never enable in production |
 | `DNS_LISTEN` | DNS Control DNS listener (central Compose overrides to `:53`) | UDP/TCP DNS bind | Default `:53` |
 | `DNS_UPSTREAM` | DNS Control upstream | Comma-separated upstream `IP:53` entries | Default two public resolvers |
+| `DNS_TLS_CERT_DIR` | Platform DNS over TLS | Absolute host directory containing `fullchain.pem` and `privkey.pem`, readable by container UID `10001` | Required when using `compose.dot.yml`. Example `/etc/wraplink/dns-tls` |
 | `DNS_ORIGIN_AGENT_URL` | DNS Control origin DNS resolver | Optional designated Edge Agent base URL, e.g. `http://EDGE_AGENT_PRIVATE_IP:9092`; when set, origin lookups use the agent rather than local upstreams | Blank by default |
 | `DNS_ORIGIN_AGENT_TOKEN` | DNS Control -> Edge Agent | Shared private bearer token required by the designated Edge Agent's `/api/v1/dns/resolve` endpoint | Required when origin agent delegation enabled |
 | `API_LISTEN` | DNS Control HTTP API (central Compose overrides to `:8080`) | API bind address | Default `:8080` |
