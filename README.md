@@ -43,6 +43,24 @@ Use all three files when inspecting or stopping the entire production stack:
 docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml ps
 ```
 
+### DNS over TLS
+
+To publish the optional TCP/853 listener, set `DNS_TLS_CERT_DIR` in the
+Platform `.env` to an absolute directory containing readable
+`fullchain.pem` and `privkey.pem` files for the resolver hostname.
+Use files or links whose targets are accessible inside that directory.
+The DNS Control container runs as UID `10001`.
+
+```bash
+docker compose -f compose.yml -f compose.prod.yml -f compose.dns.yml -f compose.dot.yml \
+  up -d --build --no-deps dns-control
+```
+
+Allow inbound TCP/853. Include `compose.dot.yml` in future DNS Control
+redeployments while DoT is enabled. Restart DNS Control after replacing
+the certificate files. In OPNsense's DNS over TLS rule, set the server IP,
+port `853`, and **Verify CN** to the certificate hostname.
+
 ### Edge host
 
 Do not start Edge Agent unless its public IPs, routes, nftables privileges and network boundaries are configured. A different host requires its own checkout of this repository, environment file, and `bash scripts/deploy.sh edge`. Edit `config/edge-agent.yml` for actual addresses and routing capacities; `WRAPLINK_BACKEND_URL` and `DNS_CONTROL_API_URL` must be externally reachable private or TLS endpoints.
