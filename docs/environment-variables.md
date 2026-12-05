@@ -75,7 +75,7 @@ Deploy compatible Backend (including migration `000046_agent_health`) and Edge A
 | Variable | Service | Default | Description |
 |---|---|---|---|
 | `WRAPLINK_NETWORK_SESSIONS_ENABLED` | Backend | `false` | Registers authenticated agent session-report, command-poll, and acknowledgement endpoints when exactly `true`. This does **not** enable session reporting on the Edge Agent. |
-| `WRAPLINK_SESSION_AGENT_TOKEN` | Remote Edge Agent | unset | Separately provisioned per-agent bearer secret for opt-in disconnect polling. Do not reuse `NETWORK_CONTROL_SYNC_KEY`, `NETWORK_CONTROL_KEY`, or DNS registration tokens. |
+| `WRAPLINK_SESSION_AGENT_TOKEN` | Remote Edge Agent | unset | Separately provisioned per-agent bearer secret for disconnect polling and shared allocation mode. Do not reuse `NETWORK_CONTROL_SYNC_KEY`, `NETWORK_CONTROL_KEY`, or DNS registration tokens. |
 
 The platform `.env.example` sets `WRAPLINK_NETWORK_SESSIONS_ENABLED=false`, and `compose.yml` explicitly forwards it to the Backend container. Leave it disabled until Backend migration `000094_network_sessions` is applied, agent-specific credential hashes are provisioned in `network_session_agent_credentials`, compatible Edge Agents are deployed, and end-to-end authorization and attribution are verified. Setting this flag alone does not populate Online Users or make disconnect operational. Recreate the Backend container after changing the flag. Never place per-agent bearer secrets in the shared platform `.env`.
 
@@ -94,7 +94,7 @@ docker compose -f compose.yml -f compose.prod.yml config --format json \\
 
 Expected output: `false`. Changing the platform `.env` alone does not update an already-running Backend container. When the rollout is approved, recreate only Backend and verify the value inside the running container; do **not** enable the flag as part of an Edge Agent-only upgrade. A merged and healthy SNI Edge Agent is necessary but not sufficient: Backend migrations, per-agent token provisioning, admin authorization, session attribution, and web UI must also be verified.
 
-The agent's `WRAPLINK_SESSION_AGENT_TOKEN` belongs only in that individual agent host's `.env.local`; leave it absent or empty until its corresponding backend credential is provisioned. The agent's normal DNS registration and SNI forwarding do not require this optional token.
+The agent's `WRAPLINK_SESSION_AGENT_TOKEN` belongs only in that individual agent host's `.env.local`; leave it absent or empty until its corresponding backend credential is provisioned. Legacy DNS registration and SNI forwarding do not require this token; shared allocation mode requires it.
 
 ## 3. Standalone Backend (`Wraplink/backend/config.yml`)
 
@@ -371,3 +371,13 @@ Set `DNS_TLS_CERT_DIR=/etc/wraplink/dns-tls` in the platform .env to opt in to D
 The directory must contain fullchain.pem and privkey.pem readable by the DNS container UID 10001. Renew or replace both files in that directory; the DNS server checks for changes on new TLS handshakes at most once per minute. Do not mount only individual PEM files or rely on symlinks pointing outside the mounted directory.
 
 After deployment, verify the tcp-tls listener startup log and run `kdig @YOUR_DNS_IP -p 853 +tls +timeout=5 +retry=0 ea.com A` from an entitled client. For authenticated TLS, also use +tls-ca and +tls-hostname with the actual certificate hostname.
+
+## Shared allocation mode (opt-in)
+
+| Variable | Services | Default / requirement |
+| --- | --- | --- |
+| `WRAPLINK_SHARED_ALLOCATIONS_ENABLED` | Backend, DNS Control, Edge Agent | `false`; enable together during coordinated migration |
+| `WRAPLINK_BACKEND_AGENT_SNAPSHOT_ENABLED` | DNS Control | Must be `true` in shared mode |
+| `WRAPLINK_SESSION_AGENT_TOKEN` | Edge Agent | Individual backend bearer credential required in shared mode even if disconnect polling is disabled |
+
+Standalone services load `.env.local`; central Compose forwards the shared flag from `.env`. Keep the existing control keys and DNS registration credentials. See [migration](shared-allocations-migration.md).

@@ -19,3 +19,7 @@ The script currently proxies all paths on each API hostname, subject to IP allow
 - **401 from API**: The application rejected the supplied credentials.
 - **Nginx config not visible**: Recreate the Nginx container with the updated Compose mounts; `nginx -s reload` alone cannot add a missing Docker bind mount.
 - **Certificate renewals**: Certbot webroot renewal must be scheduled separately and Nginx reloaded after successful renewal; this setup script performs initial issuance/configuration only.
+
+## Shared allocation API access
+
+In shared mode, every DNS controller and edge agent must reach the backend HTTPS API. Include their actual outbound addresses in the central API allowlist. DNS snapshot requests use `X-Network-Control-Key`; edge allocation requests use the individual agent bearer token and `X-Network-Agent-ID`. Existing DNS registration and backend health authentication remain necessary. See [migration](shared-allocations-migration.md).

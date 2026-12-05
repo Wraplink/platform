@@ -201,3 +201,7 @@ For an **Automatic DNS** policy, Backend resolves the destination IPv4 and IPv6 
 With a free, recently reported edge IP in the destination family, Backend retries allocation on its next reconciliation. Refresh **Domain resolution policies** and check that the route has an allocated IP. DNS activation follows the agent's forwarding acknowledgment.
 
 See [environment variables](docs/environment-variables.md) for the complete settings reference.
+
+## Multi-controller shared allocations
+
+The optional backend-authoritative allocation mode lets independent DNS controllers consume the same active SNI and Full Route leases. Keep `WRAPLINK_SHARED_ALLOCATIONS_ENABLED=false` until coordinated staging validation is complete. See [migration and rollback](docs/shared-allocations-migration.md) and [environment variables](docs/environment-variables.md).
