@@ -10,6 +10,19 @@ Do not enable in production until all four repositories pass integration tests, 
 - Verify DNS nodes can access the authenticated backend allocation snapshot endpoint.
 - Schedule a maintenance window: legacy lease IDs are not imported, and provisioning will interrupt existing connections.
 
+## Standalone deployments
+
+The standalone DNS-control and edge-agent Compose files load .env.local through env_file. Set the shared allocation flag in that file on each standalone host; exporting it in the shell alone does not override the container env_file.
+
+Before enabling the feature, verify the effective container environment without printing credentials:
+
+```sh
+docker compose --env-file .env.local exec dns-control printenv WRAPLINK_SHARED_ALLOCATIONS_ENABLED WRAPLINK_BACKEND_AGENT_SNAPSHOT_ENABLED
+docker compose --env-file .env.local exec edge-agent printenv WRAPLINK_SHARED_ALLOCATIONS_ENABLED
+```
+
+Run only the command appropriate to the host, using its usual Compose overlays (including the DoT overlay where deployed). Recreate the service after editing its environment file.
+
 ## Coordinated cutover
 
 1. Drain client traffic and stop all edge agents. Verify old dataplane rules are removed using the supported deployment cleanup procedure; do not flush unrelated firewall tables.
@@ -29,4 +42,4 @@ Drain traffic and stop all edge agents first. Disable shared mode on all DNS con
 
 ## Current limitations
 
-This is a proposed operational procedure, not a validated production runbook. Standalone deployment environment forwarding, full-route status integration, dataplane cleanup and automated integration tests must be verified before cutover.
+This is a proposed operational procedure, not a validated production runbook. Standalone environment forwarding has been reviewed in source. Backend PostgreSQL lifecycle tests and DNS snapshot HTTP tests passed CI. Live cross-service behavior and dataplane cleanup must still be verified before cutover.
