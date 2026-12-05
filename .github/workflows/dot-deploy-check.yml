@@ -1,0 +1,49 @@
+name: DoT deployment checks
+on:
+  pull_request:
+    paths:
+      - 'scripts/deploy.sh'
+      - 'compose*.yml'
+      - '.github/workflows/dot-deploy-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/deploy.sh'
+      - 'compose*.yml'
+      - '.github/workflows/dot-deploy-check.yml'
+jobs:
+  deployment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n scripts/deploy.sh
+      - name: Test deployment overlay selection
+        shell: bash
+        run: |
+          tmp=$(mktemp -d)
+          mkdir -p "$tmp/scripts" "$tmp/bin" "$tmp/nginx/generated"
+          cp scripts/deploy.sh "$tmp/scripts/"
+          touch "$tmp/.env"
+          echo test > "$tmp/nginx/generated/default.conf"
+          printf '#!/bin/bash\nexit 0\n' > "$tmp/scripts/detect-public-ip.sh"
+          cat > "$tmp/bin/docker" <<'EOF'
+          #!/bin/bash
+          if [[ "$*" == *"config --environment"* ]]; then
+            printf 'DNS_TLS_CERT_DIR=%s\n' "${TEST_CERT_DIR:-}"
+          else
+            printf '%s\n' "$*" > "$TEST_OUTPUT"
+          fi
+          EOF
+          chmod +x "$tmp/bin/docker"
+          export PATH="$tmp/bin:$PATH" TEST_OUTPUT="$tmp/output"
+          for mode in dev dns prod edge; do
+            TEST_CERT_DIR= bash "$tmp/scripts/deploy.sh" "$mode"
+            if grep -Fq compose.dot.yml "$TEST_OUTPUT"; then exit 1; fi
+            TEST_CERT_DIR=/certs bash "$tmp/scripts/deploy.sh" "$mode"
+            if [[ "$mode" == edge ]]; then
+              if grep -Fq compose.dot.yml "$TEST_OUTPUT"; then exit 1; fi
+            else
+              grep -Fq compose.dot.yml "$TEST_OUTPUT"
+              grep -Fq compose.dns.yml "$TEST_OUTPUT"
+            fi
+          done

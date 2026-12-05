@@ -363,3 +363,11 @@ after applying Backend migration `000102` and upgrading Backend. Keep the
 outbox and usage key configured. The agent samples forwarding counters every
 10 seconds. Backend can reject intervals that cross an entitlement change.
 Check the edge logs for collection and delivery failures.
+
+### Deploying DNS over TLS
+
+Set `DNS_TLS_CERT_DIR=/etc/wraplink/dns-tls` in the platform .env to opt in to DoT when running `bash scripts/deploy.sh dns`, `dev`, or `prod`. The prod mode also includes compose.dns.yml when DoT is enabled. Leave the directory unset to preserve the existing deployment behavior. Edge mode ignores this setting. Manual Compose commands must still include compose.dns.yml and compose.dot.yml alongside the appropriate base files.
+
+The directory must contain fullchain.pem and privkey.pem readable by the DNS container UID 10001. Renew or replace both files in that directory; the DNS server checks for changes on new TLS handshakes at most once per minute. Do not mount only individual PEM files or rely on symlinks pointing outside the mounted directory.
+
+After deployment, verify the tcp-tls listener startup log and run `kdig @YOUR_DNS_IP -p 853 +tls +timeout=5 +retry=0 ea.com A` from an entitled client. For authenticated TLS, also use +tls-ca and +tls-hostname with the actual certificate hostname.
