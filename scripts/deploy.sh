@@ -10,6 +10,18 @@ case "$mode" in
   *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge]" >&2; exit 2 ;;
 esac
 if [[ ! -f .env ]]; then echo "First run: bash scripts/init-env.sh" >&2; exit 1; fi
+# Resolve .env using Compose rather than executing it as shell code.
+# A configured certificate directory opts DNS deployments into DoT.
+if [[ "$mode" != edge ]]; then
+  compose_env="$(docker compose --env-file .env "${files[@]}" config --environment)"
+  if grep -q '^DNS_TLS_CERT_DIR=.' <<< "$compose_env"; then
+    if [[ "$mode" == prod ]]; then
+      files+=(-f compose.dns.yml)
+    fi
+    files+=(-f compose.dot.yml)
+  fi
+  unset compose_env
+fi
 if [[ "$mode" == prod ]]; then
   mkdir -p nginx/generated/api-vhosts
   bash scripts/detect-public-ip.sh
