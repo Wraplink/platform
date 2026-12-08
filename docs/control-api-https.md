@@ -23,3 +23,54 @@ The script currently proxies all paths on each API hostname, subject to IP allow
 ## Shared allocation API access
 
 In shared mode, every DNS controller and edge agent must reach the backend HTTPS API. Include their actual outbound addresses in the central API allowlist. DNS snapshot requests use `X-Network-Control-Key`; edge allocation requests use the individual agent bearer token and `X-Network-Agent-ID`. Existing DNS registration and backend health authentication remain necessary. See [migration](shared-allocations-migration.md).
+
+
+## Cloudflare DNS-01 for edge origin resolvers
+
+This is separate from the central Nginx control API certificates above and from the client-facing DNS-over-TLS certificate. The Edge Agent terminates HTTPS natively on TCP/9092; no additional Nginx or Cloudflare proxy is needed.
+
+For each edge resolver:
+
+- Create a DNS-only A record in Cloudflare (for example `edge-eu-02-resolver.wraplink.ir`); add AAAA only for reachable IPv6.
+- Create a zone-scoped Cloudflare API token with Zone / DNS / Edit and Zone / Zone / Read. Keep it on the certificate-issuing edge host, in a root-only credentials file.
+- Install `certbot` and `python3-certbot-dns-cloudflare`, issue a publicly trusted Let's Encrypt certificate using DNS-01, and configure the native TLS listener, read-only PEM mount and renewal hook as described in the [Edge Agent setup guide](https://github.com/Wraplink/edge-agent/blob/main/docs/new-agent-setup.md#cloudflare-dns-01-certificate-setup-debian-13).
+- Restrict TCP/9092 at the edge firewall and in `origin_dns.allowed_ips` to the actual outbound IPs of all authorized DNS Control hosts. DNS-only records preserve direct connections; do not enable Cloudflare proxying for this endpoint.
+
+### Configure the central platform
+
+On the platform host, edit the private `.env`:
+
+```dotenv
+DNS_ORIGIN_AGENT_URL=https://edge-eu-02-resolver.wraplink.ir:9092
+DNS_GAMING_EDGE_URLS=https://edge-eu-02-resolver.wraplink.ir:9092
+DNS_ORIGIN_AGENT_TOKEN=<shared-secret-at-least-32-characters>
+```
+
+The general origin resolver URL is a single endpoint. The Gaming pool accepts comma-separated trusted HTTPS base URLs, each using the same origin bearer token. DNS Control appends `/api/v1/dns/resolve`. The resolver pool is separate from the registered SNI address pool. Explicitly set the general URL to HTTPS (or empty to disable general delegation); the Compose default otherwise retains a legacy HTTP URL. Do not copy Cloudflare credentials or edge private keys to the platform.
+
+For production with DNS over TLS enabled:
+
+```bash
+docker compose --env-file .env -f compose.yml -f compose.prod.yml \
+  -f compose.dns.yml -f compose.dot.yml config --quiet
+docker compose --env-file .env -f compose.yml -f compose.prod.yml \
+  -f compose.dns.yml -f compose.dot.yml up -d --no-deps --force-recreate dns-control
+```
+
+Omit `compose.dot.yml` only if the existing deployment does not use DoT. Retain any other overlays used by your deployment. Verify only nonsecret configuration:
+
+```bash
+docker inspect wraplink-dns-control-1 --format '{{range .Config.Env}}{{println .}}{{end}}' \
+  | grep -E '^(DNS_ORIGIN_AGENT_URL|DNS_GAMING_EDGE_URLS)='
+openssl s_client -connect edge-eu-02-resolver.wraplink.ir:9092 \
+  -servername edge-eu-02-resolver.wraplink.ir \
+  -verify_hostname edge-eu-02-resolver.wraplink.ir \
+  -verify_return_error -brief </dev/null
+curl -4 -sS --noproxy '*' --connect-timeout 5 --max-time 10 \
+  -o /dev/null -w 'HTTP status: %{http_code}\n' \
+  -X POST https://edge-eu-02-resolver.wraplink.ir:9092/api/v1/dns/resolve
+```
+
+Expect valid TLS and HTTP 401 without a token; 403 suggests a source allowlist problem. Verify actual authenticated resolution with Gaming A/AAAA queries from an entitled client and check DNS Control logs for origin errors. On each edge, monitor Certbot renewal and certificate expiry; the edge renewal hook updates the mounted PEM files without a platform restart. Never expose tokens through unfiltered Compose output.
+
+The central control API HTTP-01 setup remains unchanged. This procedure does not convert central Nginx or client DoT certificates to DNS-01.
