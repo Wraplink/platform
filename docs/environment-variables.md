@@ -35,7 +35,7 @@ This is the operator reference for the **central platform**, **standalone Backen
 | `DNS_LISTEN` | DNS Control DNS listener (central Compose overrides to `:53`) | UDP/TCP DNS bind | Default `:53` |
 | `DNS_UPSTREAM` | DNS Control upstream | Comma-separated upstream `IP:53` entries | Default two public resolvers |
 | `DNS_TLS_CERT_DIR` | Platform DNS over TLS | Absolute host directory containing `fullchain.pem` and `privkey.pem`, readable by container UID `10001` | Required when using `compose.dot.yml`. Example `/etc/wraplink/dns-tls` |
-| `DNS_ORIGIN_AGENT_URL` | DNS Control origin DNS resolver | Optional designated Edge Agent base URL, e.g. `http://EDGE_AGENT_PRIVATE_IP:9092`; when set, origin lookups use the agent rather than local upstreams | Blank by default |
+| `DNS_ORIGIN_AGENT_URL` | DNS Control origin DNS resolver | Optional comma-separated HTTPS Edge Agent base URLs (requires multi-origin pool support); legacy single private HTTP origin supported | Blank by default |
 | `DNS_ORIGIN_AGENT_TOKEN` | DNS Control -> Edge Agent | Shared private bearer token required by the designated Edge Agent's `/api/v1/dns/resolve` endpoint | Required when origin agent delegation enabled |
 | `API_LISTEN` | DNS Control HTTP API (central Compose overrides to `:8080`) | API bind address | Default `:8080` |
 | `PLATFORM_HOST` | Deployment scripts / hostname setup | Public platform hostname | Deployment-dependent |
@@ -279,7 +279,7 @@ production until CI and authenticated integration tests pass.
 | Variable / setting | Component | Default | Purpose |
 | --- | --- | --- | --- |
 | `DNS_ORIGIN_AGENT_TOKEN` | DNS Control and designated Edge Agent | Unset | Unique shared bearer secret, minimum 32 characters; provision separately on both hosts |
-| `dns.origin_agent_url` | DNS Control `config.yaml` | Unset | HTTPS origin of the agent resolver; no path, query, or credentials |
+| `dns.origin_agent_url` | DNS Control `config.yaml` | Unset | Comma-separated HTTPS origins; no path, query, or credentials |
 | `dns.origin_agent_token` | DNS Control `config.yaml` | Unset | `"${DNS_ORIGIN_AGENT_TOKEN}"`; used only when origin agent URL is configured |
 | `origin_dns.enabled` | Edge Agent `config.yml` | `false` | Start optional authenticated DNS wire endpoint |
 | `origin_dns.listen_address` | Edge Agent `config.yml` | `127.0.0.1:9092` | Private HTTP listener by default; native TLS supports direct restricted HTTPS |
@@ -336,7 +336,7 @@ and [Edge Agent setup](https://github.com/Wraplink/edge-agent/blob/main/docs/new
 
 ### Origin DNS delegation to Edge Agent
 
-`DNS_ORIGIN_AGENT_URL` and `DNS_ORIGIN_AGENT_TOKEN` are explicitly forwarded by the platform Compose `dns-control` service. Set the URL to the reachable agent **base URL**, not the endpoint path; DNS Control appends `/api/v1/dns/resolve`. The token must match the designated Edge Agent's private origin DNS token, not registration or API credentials. Leave the URL empty to retain DNS Control's local upstream resolution. With a configured URL, origin-agent failures return errors rather than silently falling back to local DNS.
+`DNS_ORIGIN_AGENT_URL` and `DNS_ORIGIN_AGENT_TOKEN` are explicitly forwarded by the platform Compose `dns-control` service. Set the value to one or more comma-separated reachable agent **base URLs**, not endpoint paths (multiple URLs require upgraded DNS Control); DNS Control appends `/api/v1/dns/resolve`. The token must match every configured Edge Agent's private origin DNS token, not registration or API credentials. Leave the URL empty to retain DNS Control's local upstream resolution. With a configured URL, origin-agent failures return errors rather than silently falling back to local DNS.
 
 Do not expose the agent's origin DNS listener to the public internet without network access controls and authentication. Rotate any token exposed in logs or chats on both hosts. To verify configuration without printing secrets:
 
@@ -386,4 +386,6 @@ Set `DNS_GAMING_EDGE_URLS` to comma-separated trusted HTTPS origins, for example
 
 ### Native Edge Agent HTTPS deployment
 
-After Edge Agent PR #74 is merged and deployed, use native `origin_dns.tls.enabled: true`, certificate and key paths, and `origin_dns.allowed_ips` with the actual DNS Control egress addresses. Mount the certificate directory read-only using the Edge Agent `docker-compose.tls.yml` overlay. Configure trusted hostname certificates and restrict TCP/9092 at the edge firewall. No Nginx is needed on standalone DNS Control or native TLS edge nodes. Existing central Platform Nginx is unchanged. See the [Edge Agent setup guide](https://github.com/Wraplink/edge-agent/blob/main/docs/new-agent-setup.md). Never send the shared token over public plaintext HTTP.
+With Edge Agent PR #74 or later deployed, use native `origin_dns.tls.enabled: true`, certificate and key paths, and `origin_dns.allowed_ips` with the actual DNS Control egress addresses. Mount the certificate directory read-only using the Edge Agent `docker-compose.tls.yml` overlay. Configure trusted hostname certificates and restrict TCP/9092 at the edge firewall. No Nginx is needed on standalone DNS Control or native TLS edge nodes. Existing central Platform Nginx is unchanged. See the [Edge Agent setup guide](https://github.com/Wraplink/edge-agent/blob/main/docs/new-agent-setup.md). Never send the shared token over public plaintext HTTP. For Cloudflare DNS-01 issuance, renewal and platform configuration, see [Cloudflare DNS-01 for edge origin resolvers](control-api-https.md#cloudflare-dns-01-for-edge-origin-resolvers).
+
+Both origin pools support round-robin, failover and cooldown with the multi-origin DNS Control release. Developer retains managed DNS policies; Gaming rewrites eligible domains. Gaming uses the general pool when its dedicated pool is empty.
