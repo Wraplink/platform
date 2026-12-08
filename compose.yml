@@ -52,6 +52,8 @@ services:
       SMTP_PASSWORD: ""
       SMTP_FROM: ${SMTP_FROM:-no-reply@wraplink.ir}
       SMTP_ALLOW_PLAINTEXT_INTERNAL: "true"
+      WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED: "${WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED:-false}"
+      WRAPLINK_EMAIL_NOTIFICATIONS_SCAN_INTERVAL: "${WRAPLINK_EMAIL_NOTIFICATIONS_SCAN_INTERVAL:-1m}"
     volumes:
       - ./config/backend.yml:/etc/wraplink/backend.yml:ro
     command: ["-config", "/etc/wraplink/backend.yml"]
