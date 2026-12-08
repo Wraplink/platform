@@ -279,10 +279,10 @@ production until CI and authenticated integration tests pass.
 | Variable / setting | Component | Default | Purpose |
 | --- | --- | --- | --- |
 | `DNS_ORIGIN_AGENT_TOKEN` | DNS Control and designated Edge Agent | Unset | Unique shared bearer secret, minimum 32 characters; provision separately on both hosts |
-| `dns.origin_agent_url` | DNS Control `config.yaml` | Unset | HTTPS origin of the agent resolver reverse proxy; no path, query, or credentials |
+| `dns.origin_agent_url` | DNS Control `config.yaml` | Unset | HTTPS origin of the agent resolver; no path, query, or credentials |
 | `dns.origin_agent_token` | DNS Control `config.yaml` | Unset | `"${DNS_ORIGIN_AGENT_TOKEN}"`; used only when origin agent URL is configured |
 | `origin_dns.enabled` | Edge Agent `config.yml` | `false` | Start optional authenticated DNS wire endpoint |
-| `origin_dns.listen_address` | Edge Agent `config.yml` | `127.0.0.1:9092` | Local HTTP listener; expose only via restricted HTTPS reverse proxy |
+| `origin_dns.listen_address` | Edge Agent `config.yml` | `127.0.0.1:9092` | Private HTTP listener by default; native TLS supports direct restricted HTTPS |
 | `origin_dns.token` | Edge Agent `config.yml` | Empty | Set to `"${DNS_ORIGIN_AGENT_TOKEN}"` when enabled |
 | `edge.origin_dns_mode` | Edge Agent `config.yml` | `local` | `local` uses agent upstream DNS; `dns_control` asks DNS Control for SNI origin IPv4 |
 | `edge.upstream_dns` | Edge Agent `config.yml` | Public resolver list | Must be independent of WrapLink managed DNS; agent origin endpoint uses outbound TCP/53 |
@@ -311,9 +311,7 @@ origin_dns:
 
 The DNS Control API's origin lookup can delegate to **one statically
 configured** agent, not automatically to the domain's allocated agent.
-The agent DNS endpoint is HTTP-only: a separate TLS reverse proxy and
-DNS Control IP allowlist are required. Keep the private listener off the
-public internet. Agent resolution errors and NXDOMAIN do not fall back
+Use native TLS on supported Edge Agent versions, or a restricted TLS reverse proxy for legacy HTTP listeners. Keep plaintext listeners private. Agent resolution errors and NXDOMAIN do not fall back
 to local DNS when delegation is enabled. Ordinary DNS clients retain
 their normal policy and entitlement behavior.
 
@@ -384,4 +382,8 @@ Standalone services load `.env.local`; central Compose forwards the shared flag 
 
 ### Gaming DNS resolver pool
 
-Set `DNS_GAMING_EDGE_URLS` to comma-separated trusted HTTPS origins, for example `https://edge1.example.com,https://edge2.example.com`. Compose forwards it to DNS Control. Each origin must expose the authenticated DNS wire endpoint and share the configured `DNS_ORIGIN_AGENT_TOKEN` (minimum 32 characters). The pool is separate from the registered SNI address pool. No local DNS fallback is used for Gaming queries when the configured pool fails. Deploy compatible DNS Control, Backend and Web versions together. This does not provide arbitrary UDP forwarding.
+Set `DNS_GAMING_EDGE_URLS` to comma-separated trusted HTTPS origins, for example `https://edge1.example.com:9092,https://edge2.example.com:9092`. Compose forwards it to DNS Control. Each origin must expose the authenticated DNS wire endpoint and share the configured `DNS_ORIGIN_AGENT_TOKEN` (minimum 32 characters). The pool is separate from the registered SNI address pool. No local DNS fallback is used for Gaming queries when the configured pool fails. Deploy compatible DNS Control, Backend and Web versions together. This does not provide arbitrary UDP forwarding.
+
+### Native Edge Agent HTTPS deployment
+
+After Edge Agent PR #74 is merged and deployed, use native `origin_dns.tls.enabled: true`, certificate and key paths, and `origin_dns.allowed_ips` with the actual DNS Control egress addresses. Mount the certificate directory read-only using the Edge Agent `docker-compose.tls.yml` overlay. Configure trusted hostname certificates and restrict TCP/9092 at the edge firewall. No Nginx is needed on standalone DNS Control or native TLS edge nodes. Existing central Platform Nginx is unchanged. See the [Edge Agent setup guide](https://github.com/Wraplink/edge-agent/blob/main/docs/new-agent-setup.md). Never send the shared token over public plaintext HTTP.
