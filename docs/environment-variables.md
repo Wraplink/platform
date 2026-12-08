@@ -381,3 +381,7 @@ After deployment, verify the tcp-tls listener startup log and run `kdig @YOUR_DN
 | `WRAPLINK_SESSION_AGENT_TOKEN` | Edge Agent | Individual backend bearer credential required in shared mode even if disconnect polling is disabled |
 
 Standalone services load `.env.local`; central Compose forwards the shared flag from `.env`. Keep the existing control keys and DNS registration credentials. See [migration](shared-allocations-migration.md).
+
+### Gaming DNS resolver pool
+
+Set `DNS_GAMING_EDGE_URLS` to comma-separated trusted HTTPS origins, for example `https://edge1.example.com,https://edge2.example.com`. Compose forwards it to DNS Control. Each origin must expose the authenticated DNS wire endpoint and share the configured `DNS_ORIGIN_AGENT_TOKEN` (minimum 32 characters). The pool is separate from the registered SNI address pool. No local DNS fallback is used for Gaming queries when the configured pool fails. Deploy compatible DNS Control, Backend and Web versions together. This does not provide arbitrary UDP forwarding.
