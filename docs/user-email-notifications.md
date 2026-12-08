@@ -31,3 +31,35 @@ Open /admin/email-notifications as an authorized administrator. Review supported
 Set WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED=false and recreate the backend. Optional worker and scanner stop; stored settings and outbox records remain. Pending records may be processed when re-enabled. Do not delete the notification tables as part of routine rollback.
 
 The feature remains under development; do not enable in production until the backend, web and platform changes have been reviewed and tested together.
+
+## Release checklist
+
+- Deploy compatible backend, web and platform revisions together; keep the feature flag false until all are available.
+- Back up PostgreSQL before first enablement. Startup creates notification tables and may upgrade publication constraints.
+- Validate Compose configuration with `docker compose -f compose.yml -f compose.prod.yml config --quiet` using the production environment.
+- Grant the `email_notifications` administrator section permission to authorized operators. Customer search also requires the users section permission.
+- Enable the flag, recreate the backend and inspect logs for migration, scanner or worker errors.
+- Test relay acceptance and actual inbox receipt, including Persian and English messages.
+- Check that disabling an optional event prevents delivery, and that verification and password-reset emails remain available.
+- Review failed and suppressed deliveries before re-enabling after a prolonged outage.
+
+## Event availability
+
+The catalog contains 72 event types, of which 59 have implemented delivery paths (including existing verification and password reset). The following 13 are reserved and must not be presented as working notification triggers:
+
+| Event | Dependency |
+| --- | --- |
+| BANDWIDTH_RESET, BANDWIDTH_ADDED | Explicit quota reset or adjustment operation |
+| PLAN_RENEWED, PLAN_CHANGED | Explicit renewal or plan-change semantics |
+| PLAN_CANCELLED, PLAN_SUSPENDED, PLAN_REACTIVATED | Active subscription lifecycle operations |
+| EMAIL_CHANGED | Email change workflow |
+| NETWORK_ROUTE_CHANGED, NETWORK_CONFIGURATION_ACTION_REQUIRED | Reliable user-specific network event attribution |
+| REFERRAL_REGISTERED, REFERRAL_REWARD_GRANTED, LOYALTY_REWARD_GRANTED | Referral or loyalty business events |
+
+A cancelled unpaid order uses ORDER_CANCELLED; activation of a queued paid plan uses PLAN_ACTIVATED. Do not infer renewal or cancellation of an active plan from these events.
+
+## Delivery semantics
+
+Sent means accepted by the SMTP relay, not delivered to the inbox. Failed means the worker exhausted retries or encountered a permanent error. Suppressed means the notification was disabled or no longer applicable. SMTP acceptance followed by a failed QUIT does not trigger a retry; ambiguous DATA acceptance can still cause duplicates.
+
+Promotional emails require explicit marketing consent and applicable notification preferences. Manual discount emails also enforce marketing consent even when the optional notification feature is disabled.
