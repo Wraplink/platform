@@ -15,6 +15,7 @@ services:
       DNS_UPSTREAM: ${DNS_UPSTREAM:-1.1.1.1:53,8.8.8.8:53}
       # Preserve the existing endpoint for deployments that only set the token.
       DNS_ORIGIN_AGENT_URL: ${DNS_ORIGIN_AGENT_URL-http://edge-resolver.wraplink.ir:9092}
+      DNS_GAMING_EDGE_URLS: ${DNS_GAMING_EDGE_URLS:-}
       DNS_ORIGIN_AGENT_TOKEN: ${DNS_ORIGIN_AGENT_TOKEN:-}
       API_LISTEN: ":8080"
       WRAPLINK_BACKEND_URL: http://backend:7080
