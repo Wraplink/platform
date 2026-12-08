@@ -30,7 +30,7 @@ Open /admin/email-notifications as an authorized administrator. Review supported
 
 Set WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED=false and recreate the backend. Optional worker and scanner stop; stored settings and outbox records remain. Pending records may be processed when re-enabled. Do not delete the notification tables as part of routine rollback.
 
-The feature remains under development; do not enable in production until the backend, web and platform changes have been reviewed and tested together.
+Enable new notification features only after the compatible backend, web and platform revisions have been reviewed and tested together.
 
 ## Release checklist
 
@@ -45,7 +45,7 @@ The feature remains under development; do not enable in production until the bac
 
 ## Event availability
 
-The catalog contains 72 event types, of which 59 have implemented delivery paths (including existing verification and password reset). The following 13 are reserved and must not be presented as working notification triggers:
+The catalog contains 74 event types, of which 61 have implemented delivery paths (including existing verification and password reset). The following 13 are reserved and must not be presented as working notification triggers:
 
 | Event | Dependency |
 | --- | --- |
@@ -63,3 +63,23 @@ A cancelled unpaid order uses ORDER_CANCELLED; activation of a queued paid plan 
 Sent means accepted by the SMTP relay, not delivered to the inbox. Failed means the worker exhausted retries or encountered a permanent error. Suppressed means the notification was disabled or no longer applicable. SMTP acceptance followed by a failed QUIT does not trigger a retry; ambiguous DATA acceptance can still cause duplicates.
 
 Promotional emails require explicit marketing consent and applicable notification preferences. Manual discount emails also enforce marketing consent even when the optional notification feature is disabled.
+
+
+## Automated marketing reminders
+
+Both events are disabled by default and independently controlled under **Events** in /admin/email-notifications.
+
+| Event | Default threshold | Frequency |
+| --- | --- | --- |
+| USER_INACTIVE | 30 days since last login (registration if never logged in) | Once per login inactivity period |
+| USER_NO_PLAN_PURCHASED | 7 days since registration without a paid plan purchase | Once per customer |
+
+The Marketing automation section configures inactivity (7–365 days), purchase waiting period (1–365 days), and cooldown (7–365 days, default 7). The backend scans hourly, starting at startup, and retries failed scans after five minutes. No additional environment variables are required.
+
+Eligibility requires an active verified account, global and event switches enabled, explicit customer event opt-in, and recorded marketing consent without a recorded refusal. Eligibility is checked again before sending. Password and Google logins both update last login. DNS traffic and persistent session activity do not reset this timestamp. Free and starter plans do not count as paid purchases; successful and refunded positive payments linked to subscriptions count as purchase history.
+
+The cooldown applies between these two automated reminders, not manual campaigns. A queued reminder is deduplicated even if later suppressed or permanently failed. Existing eligible customers may qualify immediately when enabled; review consent and audience size before enabling. Templates are Persian or English and link to the market for Gaming and Developer plans.
+
+Admin API: GET and PUT /api/v1/admin/email-notifications/marketing-settings. PUT requires all three integer fields: inactivityDays, purchaseDays, cooldownDays. The settings table is initialized by the backend at startup.
+
+Before production enablement, test both events using a consented test account, verify opt-out and stale reminder suppression, and inspect delivery history. Disable either event independently to stop its optional deliveries.
