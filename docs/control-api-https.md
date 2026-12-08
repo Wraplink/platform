@@ -46,7 +46,7 @@ DNS_GAMING_EDGE_URLS=https://edge-eu-02-resolver.wraplink.ir:9092
 DNS_ORIGIN_AGENT_TOKEN=<shared-secret-at-least-32-characters>
 ```
 
-The general origin resolver URL is a single endpoint. The Gaming pool accepts comma-separated trusted HTTPS base URLs, each using the same origin bearer token. DNS Control appends `/api/v1/dns/resolve`. The resolver pool is separate from the registered SNI address pool. Explicitly set the general URL to HTTPS (or empty to disable general delegation); the Compose default otherwise retains a legacy HTTP URL. Do not copy Cloudflare credentials or edge private keys to the platform.
+After deploying DNS Control with multi-origin pool support, both variables accept comma-separated trusted HTTPS base URLs, each using the same origin bearer token. Both support round-robin selection, failover and endpoint cooldown; Developer retains managed DNS policies, while Gaming rewrites eligible domains. Older DNS Control versions accept only one general origin URL. DNS Control appends `/api/v1/dns/resolve`. The resolver pool is separate from the registered SNI address pool. Explicitly set the general URL to HTTPS (or empty to disable general delegation); the Compose default otherwise retains a legacy HTTP URL. Do not copy Cloudflare credentials or edge private keys to the platform.
 
 For production with DNS over TLS enabled:
 
