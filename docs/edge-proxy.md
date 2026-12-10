@@ -70,6 +70,26 @@ The Backend branch reserves migration 112 for saved network metadata. Apply the 
 
 Keep the journal and any surviving counters. After fencing the affected sender and confirming the allowance has expired, a network-management administrator can submit a verified result to `POST /api/v1/admin/network/usage/reconcile`. Supply `id`, `upload_bytes`, `download_bytes`, and `evidence` describing the independent measurement. Identical retries are idempotent and conflicting retries are rejected. A pending socket write or missing kernel counter does not establish a zero count. For interrupted Proxy or SNI writes and lost Full Route counters, the owning edge checks Backend for the audited settlement receipt before removing the stale journal. The SNI journal records the allowance before activation and persists confirmed counts before retrying settlement. If the journal proves that a write never started, the agent can settle zero after expiry. Upgrade Backend before agents so that the receipt endpoints are available.
 
+## Isolated release qualification
+
+The [shared quota lab](../scripts/shared-quota-lab/) runs live Backend and PostgreSQL, two Edge Proxy processes, and separate SNI and Full Route forwarding nodes. It drives all five paths against one limited subscription. The origins measure SNI and Proxy bytes and a separate, later netfilter hook measures admitted Full Route L3 bytes. The lab checks legacy outbox drain and ingress fencing before switching Backend to strict mode. It then verifies SNI and Full Route recovery after process kills, preserves an activated hold after injected counter loss, and rolls one Proxy node back to a recorded revision against the same schema and spool.
+
+Use a disposable Linux host with Docker networking and the required network namespace capabilities. Keep sibling checkouts of Backend, Edge Agent, Edge Proxy and Platform. Provision a dedicated local PostgreSQL database named `wraplink_combined_lab` in a test container and apply Backend migrations through 125. The runner takes its loopback DSN from `WRAPLINK_LAB_DATABASE_URL` and the container name from `WRAPLINK_LAB_DB_CONTAINER`. It leaves the lab database and captures available for inspection, including the deliberate unresolved hold.
+
+```bash
+export WRAPLINK_LAB_BIN_DIR="$(mktemp -d)"
+export WRAPLINK_LAB_ROLLBACK_REF=6a95274482c058e8abff39cc992270c5037f9102
+bash scripts/shared-quota-lab/build.sh
+docker build -t wraplink-quota-lab:local scripts/shared-quota-lab
+docker network create --internal --subnet=11.77.42.0/28 wraplink-combined-lab
+python3 scripts/shared-quota-lab/run.py
+docker network rm wraplink-combined-lab
+```
+
+To exercise the Compose deployment and image rollback, set `WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE` and `WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE` to two locally available Edge Proxy images. The runner uses the Platform Compose service with loopback listeners and one accounting volume across both revisions.
+
+The lab's fixed address range is confined to the internal Docker network. Keep the production ingress fence and drain verification as deployment steps for the actual legacy fleet.
+
 ## Production release gate
 
 The opt-in Full Route agent closes admission before persisting its final counters. Process restarts can recover surviving counters by reservation ID. A kernel restart can destroy counters, and a process crash can interrupt a socket write before the final count reaches disk. Keep those holds and the local journals for reconciliation. The deploy flags remain disabled by default.
