@@ -1,0 +1,24 @@
+name: Proxy deployment checks
+on:
+  push:
+    paths:
+      - compose.proxy.yml
+      - config/edge-proxy.env.example
+      - .github/workflows/proxy-deploy-check.yml
+  pull_request:
+    paths:
+      - compose.proxy.yml
+      - config/edge-proxy.env.example
+      - .github/workflows/proxy-deploy-check.yml
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the Proxy Compose configuration
+        env:
+          EDGE_PROXY_ENV_FILE: config/edge-proxy.env.example
+          EDGE_PROXY_TLS_DIR: /tmp/wraplink-test-tls
+        run: docker compose -f compose.proxy.yml config --quiet
