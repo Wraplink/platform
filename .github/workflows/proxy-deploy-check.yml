@@ -5,6 +5,7 @@ on:
       - compose.proxy.yml
       - compose.edge.yml
       - docs/edge-proxy.md
+      - scripts/shared-quota-lab/**
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
   pull_request:
@@ -12,6 +13,7 @@ on:
       - compose.proxy.yml
       - compose.edge.yml
       - docs/edge-proxy.md
+      - scripts/shared-quota-lab/**
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
 permissions:
@@ -21,6 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check lab runner syntax
+        run: |
+          bash -n scripts/shared-quota-lab/build.sh
+          python3 -m py_compile scripts/shared-quota-lab/run.py
       - name: Validate the Proxy Compose configuration
         env:
           EDGE_PROXY_ENV_FILE: config/edge-proxy.env.example
