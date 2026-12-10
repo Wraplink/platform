@@ -121,3 +121,44 @@ The lab's fixed address range is confined to the internal Docker network. Keep t
 The opt-in Full Route agent closes admission before persisting its final counters. Process restarts can recover surviving counters by reservation ID. A kernel restart can destroy counters, and a process crash can interrupt a socket write before the final count reaches disk. Keep those holds and the local journals for reconciliation. The deploy flags remain disabled by default.
 
 When rolling back, fence legacy ingress first. Keep a compatible Backend and the accounting volumes until every open reservation has been settled or reconciled. A schema rollback can refuse to run while newer accounting rows would violate the old constraints. Never delete those rows to force a downgrade.
+
+## Central upgrade and schema rollback commands
+
+Run these from the existing central Platform checkout after approval. Keep the existing Compose project and append any overlays already used by the deployment. Supply the approved Backend and Web tags or full commits in `BACKEND_RELEASE` and `WEB_RELEASE`.
+
+```sh
+umask 077
+central=(docker compose -f compose.yml -f compose.prod.yml)
+git -C services/backend rev-parse HEAD > .backend.before-proxy-http
+git -C services/web rev-parse HEAD > .web.before-proxy-http
+"${central[@]}" exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > proxy-http-before.dump
+test -s proxy-http-before.dump
+git -C services/backend fetch origin
+git -C services/backend switch --detach "${BACKEND_RELEASE:?Set the approved Backend release}"
+"${central[@]}" run --rm --no-deps migrate
+"${central[@]}" exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version,dirty FROM schema_migrations"'
+"${central[@]}" up -d --no-deps --build backend
+```
+
+Check Backend readiness and enable the approved Edge Proxy release using the standalone guide or the Platform overlay above. Then update Web.
+
+```sh
+git -C services/web fetch origin
+git -C services/web switch --detach "${WEB_RELEASE:?Set the approved Web release}"
+"${central[@]}" up -d --no-deps --build web
+```
+
+For central rollback, first disable HTTP ingress on every Proxy node, restore compatible edge binaries, and verify pending spools and reconciliation with the new Backend. Keeping the additive schema and Backend in place is sufficient for an edge-only rollback. To roll back Backend and schema together, confirm the database reports version 126 and `dirty = false`. These commands assume there are no later migrations.
+
+```sh
+set +x
+central=(docker compose -f compose.yml -f compose.prod.yml)
+git -C services/web switch --detach "$(cat .web.before-proxy-http)"
+"${central[@]}" up -d --no-deps --build web
+"${central[@]}" stop backend
+proxy_db_url=$("${central[@]}" exec -T postgres sh -c 'printf "%s" "postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB?sslmode=disable"')
+"${central[@]}" run --rm --no-deps migrate -path /migrations -database "$proxy_db_url" down 1
+unset proxy_db_url
+git -C services/backend switch --detach "$(cat .backend.before-proxy-http)"
+"${central[@]}" up -d --no-deps --build backend
+```
