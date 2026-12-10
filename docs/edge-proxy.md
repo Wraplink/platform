@@ -2,7 +2,7 @@
 
 Deploy the backend and apply its Proxy migrations before starting Proxy nodes. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
 
-Check out the verified Edge Proxy revision beside the Platform checkout, or set `EDGE_PROXY_SOURCE` to its path. Create a private environment file for each node and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
+Check out the verified Edge Proxy revision in `services/edge-proxy`, or set `EDGE_PROXY_SOURCE` to its path. Create a private environment file for each node and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
 
 | Variable | Value |
 | --- | --- |
@@ -19,6 +19,10 @@ Check out the verified Edge Proxy revision beside the Platform checkout, or set 
 Set `EDGE_PROXY_TLS_DIR` in the Compose environment to a directory with `fullchain.pem` and `privkey.pem`. Give the container user 10001 read access, keep the private key restricted, and recreate the container after certificate renewal. Both listeners accept TLS. Use HTTPS CONNECT clients with proxy TLS support and SOCKS5 clients that can establish TLS to the proxy or use a local TLS wrapper. Use DNS-only Cloudflare records for these TCP ports unless a Cloudflare product explicitly supports proxying the transport. Keep HTTPS backend origin verification enabled.
 
 Publish TCP 1080 and 8443, or set `EDGE_PROXY_SOCKS_PORT` and `EDGE_PROXY_HTTPS_PORT`. Allow outbound TCP to public destinations and DNS to the configured resolver. Restrict access to private, link-local, and infrastructure networks at the firewall. The local health listener serves `/health/live` for liveness and `/health/ready` for policy freshness and recent backend registration. Startup gates listeners on backend registration and initial policy sync.
+
+For a central API behind the [control API HTTPS setup](control-api-https.md), include the actual outbound IPv4 of every Proxy node in the existing `EDGE_AGENT_ALLOWED_IPS` list. Use the resulting backend HTTPS hostname for `EDGE_PROXY_BACKEND_URL`.
+
+The migration sequence assumes the database has the published backend migrations before the Proxy changes. A test database that applied the earlier experimental Proxy migrations at versions 111–115 needs a fresh test database or a reviewed schema reconciliation first.
 
 Configure `network.proxy-nodes` in the backend YAML to advertise each node on the user connection page.
 

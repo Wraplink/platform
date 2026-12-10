@@ -2,7 +2,7 @@ services:
   edge-proxy:
     image: ${EDGE_PROXY_IMAGE:-wraplink-edge-proxy:local}
     build:
-      context: ${EDGE_PROXY_SOURCE:-../edge-proxy}
+      context: ${EDGE_PROXY_SOURCE:-./services/edge-proxy}
       dockerfile: Dockerfile
     restart: unless-stopped
     init: true
