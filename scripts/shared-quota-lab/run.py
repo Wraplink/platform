@@ -226,7 +226,8 @@ try:
             path.write_bytes((root / original).read_bytes())
             path.chmod(0o644)
         proxy_env_path = root / "compose-proxy.env"
-        proxy_env_path.write_text("".join(f"{key}={value}\n" for key, value in second_env.items() if key.startswith("EDGE_PROXY_")))
+        with os.fdopen(os.open(proxy_env_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as env_file:
+            env_file.writelines(f"{key}={value}\n" for key, value in second_env.items() if key.startswith("EDGE_PROXY_"))
         override = root / "compose.override.yml"
         override.write_text(f"""services:
   edge-proxy:
