@@ -8,15 +8,19 @@ case "$mode" in
   dns) files=(-f compose.yml -f compose.dns.yml) ;;
   edge) files=(-f compose.edge.yml) ;;
   proxy) files=(-f compose.proxy.yml) ;;
-  *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge|proxy [--image]]" >&2; exit 2 ;;
+  *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge|proxy [--image] [--http]]" >&2; exit 2 ;;
 esac
 if [[ "$mode" == proxy ]]; then
+  shift
+  options=(--build)
+  for option in "$@"; do
+    case "$option" in
+      --http) files+=(-f compose.proxy-http.yml) ;;
+      --image) options=(--no-build --pull always) ;;
+      *) echo "Usage: bash scripts/deploy.sh proxy [--image] [--http]" >&2; exit 2 ;;
+    esac
+  done
   proxy_command=(docker compose --env-file .env -p "${EDGE_PROXY_PROJECT_NAME:-wraplink-proxy}" "${files[@]}")
-  case "${2:-}" in
-    "") options=(--build) ;;
-    --image) options=(--no-build --pull always) ;;
-    *) echo "Usage: bash scripts/deploy.sh proxy [--image]" >&2; exit 2 ;;
-  esac
   if [[ ! -f .env ]]; then
     echo "Create the Proxy host .env as described in docs/edge-proxy.md" >&2
     exit 1
