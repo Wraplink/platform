@@ -1,8 +1,8 @@
 # Edge Proxy deployment
 
-Deploy the backend and apply its Proxy migrations before starting Proxy nodes. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
+For staging, install the matching backend and apply its Proxy migrations before starting Proxy nodes. The current edge image requires the reservation activation API introduced by backend migration 119. Existing images can continue settling their reservations during the upgrade. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
 
-Check out the verified Edge Proxy revision in `services/edge-proxy`, or set `EDGE_PROXY_SOURCE` to its path. Create a private environment file for each node and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
+Check out the verified Edge Proxy revision in `services/edge-proxy`, or set `EDGE_PROXY_SOURCE` to its path. Copy `config/edge-proxy.env.example` to a private environment file for each node, fill in the secrets and resolver address, and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
 
 | Variable | Value |
 | --- | --- |
@@ -35,8 +35,28 @@ network:
       https-port: 8443
 ```
 
-Run `docker compose -f compose.proxy.yml config --quiet`, then build and start with `docker compose -f compose.proxy.yml up -d --build`. Use a separate Compose project and accounting volume for each node. Repeat with distinct IDs, tokens, certificates and volumes in each region.
+## Install and verify in staging
 
-For upgrades, keep the accounting volume attached, select a reviewed source revision and use a versioned `EDGE_PROXY_IMAGE` tag. To roll back, restore the previous tested image and configuration while keeping the accounting volume. Stop the container gracefully and reconcile pending settlements before any database rollback.
+Set `EDGE_PROXY_IMAGE` to the approved release image in the Compose environment. Use a distinct project and accounting volume for each node. A registry digest pins the image selected by the deployment.
 
-If startup fails, check the node ID and token mapping, backend HTTPS trust, policy key, TLS file permissions and accounting volume ownership. Inspect container health and logs for registration, policy freshness or settlement errors.
+```sh
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml config --quiet
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml pull edge-proxy
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml up -d --no-build --wait
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml ps
+```
+
+For a local build, check out a verified revision in the build context and use `up -d --build --wait` with a versioned local image tag. Compose health uses the readiness endpoint. If health fails, check node registration, DNS policy freshness, TLS file access, and spool access. Run `docker compose exec edge-proxy /edge-proxy healthcheck` with the same project and Compose file to check liveness independently.
+
+Connect using test credentials over both TLS protocols and verify traffic against a controlled destination. Confirm live sessions, administrator disconnect, and upload and download charges. In the Proxy reservation protocol, an expired reservation that was never activated releases its hold. A finalized settlement survives restarts in the accounting volume and can be replayed idempotently.
+
+## Upgrade and rollback
+
+1. Record the current image digest, backend revision, Compose project name, node ID, and accounting volume. Back up the backend database before applying migrations.
+2. Install a compatible backend, apply migrations, then update the edge image. Keep the node ID and accounting volume attached.
+3. For edge rollback, restore the previous image and configuration, then recreate the service with `up -d --no-build --wait`. Retain the compatible backend until every newer edge has stopped.
+4. Before backend schema rollback, stop dependent edges and reconcile outstanding settlements. Keep the accounting volume and database backup. Verify the previous schema and image together in staging.
+
+## Production release gate
+
+Gaming and Programmer can still report bytes after forwarding, while Proxy reserves bytes before forwarding. Staging confirms that these paths can exceed a shared limit. Production requires a common pre-forwarding allowance across all three modes. It also requires durable reconciliation for reservations activated before a crash whose final counters never reached the spool. Keep those holds for reconciliation while exact usage is uncertain.
