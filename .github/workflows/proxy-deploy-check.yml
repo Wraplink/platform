@@ -3,11 +3,15 @@ on:
   push:
     paths:
       - compose.proxy.yml
+      - compose.edge.yml
+      - docs/edge-proxy.md
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
   pull_request:
     paths:
       - compose.proxy.yml
+      - compose.edge.yml
+      - docs/edge-proxy.md
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
 permissions:
@@ -22,3 +26,13 @@ jobs:
           EDGE_PROXY_ENV_FILE: config/edge-proxy.env.example
           EDGE_PROXY_TLS_DIR: /tmp/wraplink-test-tls
         run: docker compose -f compose.proxy.yml config --quiet
+      - name: Validate the SNI accounting override
+        env:
+          DNS_CONTROL_API_URL: https://dns.example.invalid
+          DNS_CONTROL_AGENT_TOKEN: test-dns-token
+          WRAPLINK_BACKEND_URL: https://backend.example.invalid
+          NETWORK_CONTROL_SYNC_KEY: test-control-key
+          WRAPLINK_SNI_SHARED_QUOTA: "true"
+        run: |
+          touch .env
+          test "$(docker compose -f compose.edge.yml config --format json | jq -r '.services["edge-agent"].environment.WRAPLINK_SNI_SHARED_QUOTA')" = true
