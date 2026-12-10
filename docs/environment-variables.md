@@ -1,6 +1,6 @@
 # WrapLink environment variables and cross-service relationships
 
-This is the operator reference for the **central platform**, **standalone Backend**, **DNS Control**, and **Edge Agent**. Based on the tracked `compose.yml`, `compose.prod.yml`, `compose.dns.yml`, `.env.example`, and service YAML templates. A variable in `.env` is **not** automatically available inside a container: it must be passed by `env_file` or `environment`. Compose substitutes its own YAML; Go applications expand `${NAME}` placeholders in their mounted configuration files.
+This is the operator reference for the **central platform**, **standalone Backend**, **DNS Control**, **Edge Agent**, and **Edge Proxy**. Based on the tracked `compose.yml`, `compose.prod.yml`, `compose.dns.yml`, `.env.example`, and service YAML templates. A variable in `.env` is **not** automatically available inside a container: it must be passed by `env_file` or `environment`. Compose substitutes its own YAML; Go applications expand `${NAME}` placeholders in their mounted configuration files.
 
 ## 1. Critical cross-project mappings
 
@@ -370,9 +370,46 @@ Check the edge logs for collection and delivery failures.
 
 Apply Backend migrations through 125 first. Follow the [Edge Proxy cutover and recovery procedure](edge-proxy.md#full-route-staging-and-upgrade-order).
 
+## Edge Proxy deployment
+
+Set the Backend flags on the central host and the node configuration on each Proxy host. Apply Backend migrations through 125 before enabling Proxy.
+
+| Central Backend variable | Purpose |
+| --- | --- |
+| `WRAPLINK_PROXY_ENABLED` | Enables Proxy routes and node authentication. Defaults to `false`. |
+| `WRAPLINK_PROXY_NODE_TOKENS` | JSON object mapping each node ID to its unique token of at least 32 characters. In a Compose `.env`, use a single-quoted JSON value such as `'{"proxy-fra-01":"REPLACE_WITH_A_UNIQUE_NODE_SECRET"}'`. |
+| `WRAPLINK_NETWORK_SESSIONS_ENABLED` | Enables live session reporting and administrator disconnect. Set to `true` for a verified Proxy rollout. |
+| `NETWORK_CONTROL_SYNC_KEY` | Must match `EDGE_PROXY_NETWORK_CONTROL_KEY` on the node. |
+
+Put these settings in the Proxy host’s Platform `.env`:
+
+| Variable | Purpose and default |
+| --- | --- |
+| `EDGE_PROXY_IMAGE` | Image tag or registry digest. Defaults to `wraplink-edge-proxy:local` for local builds. Set an approved image before using `--image`. |
+| `EDGE_PROXY_SOURCE` | Local build context relative to Platform, default `./services/edge-proxy`. |
+| `EDGE_PROXY_ENV_FILE` | Private node environment file, default `.env.proxy`. Relative paths are resolved from the Compose file. |
+| `EDGE_PROXY_TLS_DIR` | Required host directory with `fullchain.pem` and `privkey.pem`, readable by container UID 10001. |
+| `EDGE_PROXY_SOCKS_PORT`, `EDGE_PROXY_HTTPS_PORT` | Host ports for TLS SOCKS5 and HTTPS CONNECT, default `1080` and `8443`. Advertise the same ports in Backend’s `network.proxy-nodes` configuration. |
+
+Export `EDGE_PROXY_PROJECT_NAME` in the shell before calling the deploy script. It defaults to `wraplink-proxy`. Keep the project name stable across upgrades and rollback to preserve the node’s accounting volume.
+
+Set the following in the file selected by `EDGE_PROXY_ENV_FILE`, using `config/edge-proxy.env.example` as a starting point:
+
+| Variable | Purpose and default |
+| --- | --- |
+| `EDGE_PROXY_NODE_ID`, `EDGE_PROXY_REGION` | Unique node identity matching the Backend token map, and its reporting region. |
+| `EDGE_PROXY_AUTH_TOKEN` | This node’s token from the Backend map. |
+| `EDGE_PROXY_BACKEND_URL` | Reachable HTTPS Backend base URL trusted by the container. |
+| `EDGE_PROXY_NETWORK_CONTROL_KEY` | Backend control synchronization key for policy retrieval. |
+| `EDGE_PROXY_DNS_ADDRESS` | Trusted origin resolver as a numeric IP and port. Use brackets around IPv6. |
+| `EDGE_PROXY_MAX_CONNECTIONS` | Combined listener connection limit, default `1000`. |
+| `EDGE_PROXY_DIAL_TIMEOUT`, `EDGE_PROXY_HANDSHAKE_TIMEOUT` | Destination dial timeout and client negotiation timeout, each defaulting to `10s`. |
+
+Compose sets the container listener addresses, TLS paths, and persistent spool path. See the [installation and rollback guide](edge-proxy.md#install-and-verify-in-staging).
+
 ### Deploying DNS over TLS
 
-Set `DNS_TLS_CERT_DIR=/etc/wraplink/dns-tls` in the platform .env to opt in to DoT when running `bash scripts/deploy.sh dns`, `dev`, or `prod`. The prod mode also includes compose.dns.yml when DoT is enabled. Leave the directory unset to preserve the existing deployment behavior. Edge mode ignores this setting. Manual Compose commands must still include compose.dns.yml and compose.dot.yml alongside the appropriate base files.
+Set `DNS_TLS_CERT_DIR=/etc/wraplink/dns-tls` in the platform .env to opt in to DoT when running `bash scripts/deploy.sh dns`, `dev`, or `prod`. The prod mode also includes compose.dns.yml when DoT is enabled. Leave the directory unset to preserve the existing deployment behavior. Edge Agent and Edge Proxy modes ignore this setting. Manual Compose commands must still include compose.dns.yml and compose.dot.yml alongside the appropriate base files.
 
 The directory must contain fullchain.pem and privkey.pem readable by the DNS container UID 10001. Renew or replace both files in that directory; the DNS server checks for changes on new TLS handshakes at most once per minute. Do not mount only individual PEM files or rely on symlinks pointing outside the mounted directory.
 

@@ -67,7 +67,7 @@ Do not start Edge Agent unless its public IPs, routes, nftables privileges and n
 
 ### Edge Proxy hosts
 
-See [Edge Proxy deployment](docs/edge-proxy.md) for node registration, TLS endpoints, and persistent accounting volumes.
+Follow the [Edge Proxy installation guide](docs/edge-proxy.md#install-and-verify-in-staging) to configure the standalone Proxy host. Run `bash scripts/deploy.sh proxy --image` for an approved registry image or `bash scripts/deploy.sh proxy` to build from a local checkout.
 
 ### Configuration and secrets
 

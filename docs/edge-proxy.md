@@ -1,6 +1,6 @@
 # Edge Proxy deployment
 
-For staging, install the matching backend and apply its Proxy migrations before starting Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
+For staging, install the matching backend and apply its Proxy migrations through 125 before starting Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
 
 Check out the verified Edge Proxy revision in `services/edge-proxy`, or set `EDGE_PROXY_SOURCE` to its path. Copy `config/edge-proxy.env.example` to a private environment file for each node, fill in the secrets and resolver address, and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
 
@@ -37,16 +37,33 @@ network:
 
 ## Install and verify in staging
 
-Set `EDGE_PROXY_IMAGE` to the approved release image in the Compose environment. Use a distinct project and accounting volume for each node. A registry digest pins the image selected by the deployment.
+On the Proxy host, install Docker Engine with Compose v2 and check out Platform. Create a private node configuration file, then fill in its token, Backend URL, control key, and resolver:
 
 ```sh
-docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml config --quiet
-docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml pull edge-proxy
-docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml up -d --no-build --wait
-docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml ps
+install -m 600 config/edge-proxy.env.example .env.proxy
 ```
 
-For a local build, check out a verified revision in the build context and use `up -d --build --wait` with a versioned local image tag. Compose health uses the readiness endpoint. If health fails, check node registration, DNS policy freshness, TLS file access, and spool access. Run `docker compose exec edge-proxy /edge-proxy healthcheck` with the same project and Compose file to check liveness independently.
+Create or update Platform’s `.env` on this host. Compose reads these settings when it creates the service:
+
+```dotenv
+EDGE_PROXY_ENV_FILE=.env.proxy
+EDGE_PROXY_TLS_DIR=/etc/wraplink/proxy-tls
+EDGE_PROXY_IMAGE=registry.example.com/wraplink/edge-proxy:approved-release
+EDGE_PROXY_SOCKS_PORT=1080
+EDGE_PROXY_HTTPS_PORT=8443
+```
+
+Replace the example image with the approved tag or registry digest. Deploy the image and wait for readiness:
+
+```sh
+export EDGE_PROXY_PROJECT_NAME=wraplink-proxy-fra-01
+bash scripts/deploy.sh proxy --image
+docker compose --env-file .env -p "$EDGE_PROXY_PROJECT_NAME" -f compose.proxy.yml ps
+```
+
+For a local build, check out a verified revision at `services/edge-proxy` or set `EDGE_PROXY_SOURCE` in `.env`. Set `EDGE_PROXY_IMAGE` to a versioned local tag and run `bash scripts/deploy.sh proxy`. Keep the same Compose project name on every update of this node so that it retains its accounting volume. If multiple nodes share a host, use distinct project names, node configuration files and published ports.
+
+If readiness fails, check backend registration, DNS policy freshness, TLS file access, and spool access. Run `docker compose --env-file .env -p "$EDGE_PROXY_PROJECT_NAME" -f compose.proxy.yml exec edge-proxy /edge-proxy healthcheck` to check liveness independently.
 
 Connect using test credentials over both TLS protocols and verify traffic against a controlled destination. Confirm live sessions, administrator disconnect, and upload and download charges. In the Proxy reservation protocol, an expired reservation that was never activated releases its hold. A finalized settlement survives restarts in the accounting volume and can be replayed idempotently. Startup also finalizes abandoned write checkpoints when their completed byte counts reached disk. A checkpoint with a pending write is evidence of an uncertain byte count. Preserve it and the corresponding hold for reconciliation.
 
@@ -54,7 +71,7 @@ Connect using test credentials over both TLS protocols and verify traffic agains
 
 1. Record the current image digest, backend revision, Compose project name, node ID, and accounting volume. Back up the backend database before applying migrations.
 2. Install a compatible backend, apply migrations, then update the edge image. Keep the node ID and accounting volume attached.
-3. For edge rollback, restore the previous image and configuration, then recreate the service with `up -d --no-build --wait`. Retain the compatible backend until every newer edge has stopped.
+3. For edge rollback, restore the previous image and configuration, then recreate the service with `bash scripts/deploy.sh proxy --image` using the same project name. Retain the compatible backend until every newer edge has stopped.
 4. Before backend schema rollback, stop dependent edges and reconcile outstanding settlements. Keep the accounting volume and database backup. Verify the previous schema and image together in staging.
 
 ## Full Route staging and upgrade order

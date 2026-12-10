@@ -7,8 +7,23 @@ case "$mode" in
   prod) files=(-f compose.yml -f compose.prod.yml) ;;
   dns) files=(-f compose.yml -f compose.dns.yml) ;;
   edge) files=(-f compose.edge.yml) ;;
-  *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge]" >&2; exit 2 ;;
+  proxy) files=(-f compose.proxy.yml) ;;
+  *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge|proxy [--image]]" >&2; exit 2 ;;
 esac
+if [[ "$mode" == proxy ]]; then
+  proxy_command=(docker compose --env-file .env -p "${EDGE_PROXY_PROJECT_NAME:-wraplink-proxy}" "${files[@]}")
+  case "${2:-}" in
+    "") options=(--build) ;;
+    --image) options=(--no-build --pull always) ;;
+    *) echo "Usage: bash scripts/deploy.sh proxy [--image]" >&2; exit 2 ;;
+  esac
+  if [[ ! -f .env ]]; then
+    echo "Create the Proxy host .env as described in docs/edge-proxy.md" >&2
+    exit 1
+  fi
+  "${proxy_command[@]}" up -d "${options[@]}" --wait edge-proxy
+  exit
+fi
 if [[ ! -f .env ]]; then echo "First run: bash scripts/init-env.sh" >&2; exit 1; fi
 # Resolve .env using Compose rather than executing it as shell code.
 # A configured certificate directory opts DNS deployments into DoT.
