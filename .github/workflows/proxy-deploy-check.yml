@@ -3,6 +3,10 @@ on:
   push:
     paths:
       - compose.proxy.yml
+      - compose.yml
+      - scripts/deploy.sh
+      - docs/environment-variables.md
+      - .env.example
       - compose.edge.yml
       - docs/edge-proxy.md
       - scripts/shared-quota-lab/**
@@ -11,6 +15,10 @@ on:
   pull_request:
     paths:
       - compose.proxy.yml
+      - compose.yml
+      - scripts/deploy.sh
+      - docs/environment-variables.md
+      - .env.example
       - compose.edge.yml
       - docs/edge-proxy.md
       - scripts/shared-quota-lab/**
@@ -26,6 +34,7 @@ jobs:
       - name: Check lab runner syntax
         run: |
           bash -n scripts/shared-quota-lab/build.sh
+          bash -n scripts/deploy.sh
           python3 -m py_compile scripts/shared-quota-lab/run.py
       - name: Validate the Proxy Compose configuration
         env:
