@@ -362,6 +362,14 @@ outbox and usage key configured. The agent samples forwarding counters every
 10 seconds. Backend can reject intervals that cross an entitlement change.
 Check the edge logs for collection and delivery failures.
 
+### Shared quota enforcement
+
+- Set `WRAPLINK_SNI_SHARED_QUOTA=true` on SNI edges to use the shared allowance ledger. Keep an HTTPS Backend URL, a per-agent session token, and a persistent usage outbox.
+- Set `WRAPLINK_ROUTE_SHARED_QUOTA=true` on Full Route edges. Enable shared allocations and configure the protected route IP inventory. Set `EDGE_ROUTE_USAGE_ENABLED=false` and disable local OUTPUT DNAT. Full Route quotas count admitted IP packet bytes, including headers and retransmissions.
+- Enable `WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA=true` on Backend and DNS Control after the legacy listener and outbox drain. This rejects legacy allocation requests and unreserved edge usage reports. Keep the legacy ingress fence in place through cutover and rollback.
+
+Apply Backend migrations through 125 first. Follow the [Edge Proxy cutover and recovery procedure](edge-proxy.md#full-route-staging-and-upgrade-order).
+
 ### Deploying DNS over TLS
 
 Set `DNS_TLS_CERT_DIR=/etc/wraplink/dns-tls` in the platform .env to opt in to DoT when running `bash scripts/deploy.sh dns`, `dev`, or `prod`. The prod mode also includes compose.dns.yml when DoT is enabled. Leave the directory unset to preserve the existing deployment behavior. Edge mode ignores this setting. Manual Compose commands must still include compose.dns.yml and compose.dot.yml alongside the appropriate base files.

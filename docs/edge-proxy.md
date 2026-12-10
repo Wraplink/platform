@@ -1,0 +1,97 @@
+# Edge Proxy deployment
+
+For staging, install the matching backend and apply its Proxy migrations before starting Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
+
+Check out the verified Edge Proxy revision in `services/edge-proxy`, or set `EDGE_PROXY_SOURCE` to its path. Copy `config/edge-proxy.env.example` to a private environment file for each node, fill in the secrets and resolver address, and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
+
+| Variable | Value |
+| --- | --- |
+| `EDGE_PROXY_NODE_ID` | Unique ID beginning with `proxy-` and matching the backend token map |
+| `EDGE_PROXY_REGION` | Region recorded in node and session reports |
+| `EDGE_PROXY_AUTH_TOKEN` | Token for this node |
+| `EDGE_PROXY_BACKEND_URL` | HTTPS backend base URL with a certificate trusted by the container |
+| `EDGE_PROXY_NETWORK_CONTROL_KEY` | Backend network control key for policy synchronization |
+| `EDGE_PROXY_DNS_ADDRESS` | Trusted origin resolver as a numeric IP and port, with brackets for IPv6 |
+| `EDGE_PROXY_MAX_CONNECTIONS` | Combined listener connection limit, default 1000 |
+| `EDGE_PROXY_DIAL_TIMEOUT` | Destination connection timeout, default 10s |
+| `EDGE_PROXY_HANDSHAKE_TIMEOUT` | Client negotiation timeout, default 10s |
+
+Set `EDGE_PROXY_TLS_DIR` in the Compose environment to a directory with `fullchain.pem` and `privkey.pem`. Give the container user 10001 read access, keep the private key restricted, and recreate the container after certificate renewal. Both listeners accept TLS. Use HTTPS CONNECT clients with proxy TLS support and SOCKS5 clients that can establish TLS to the proxy or use a local TLS wrapper. Use DNS-only Cloudflare records for these TCP ports unless a Cloudflare product explicitly supports proxying the transport. Keep HTTPS backend origin verification enabled.
+
+Publish TCP 1080 and 8443, or set `EDGE_PROXY_SOCKS_PORT` and `EDGE_PROXY_HTTPS_PORT`. Allow outbound TCP to public destinations and DNS to the configured resolver. Restrict access to private, link-local, and infrastructure networks at the firewall. The local health listener serves `/health/live` for liveness and `/health/ready` for policy freshness and recent backend registration. Startup gates listeners on backend registration and initial policy sync.
+
+For a central API behind the [control API HTTPS setup](control-api-https.md), include the actual outbound IPv4 of every Proxy node in the existing `EDGE_AGENT_ALLOWED_IPS` list. Use the resulting backend HTTPS hostname for `EDGE_PROXY_BACKEND_URL`.
+
+The migration sequence assumes the database has the published backend migrations before the Proxy changes. A test database that applied the earlier experimental Proxy migrations at versions 111–115 needs a fresh test database or a reviewed schema reconciliation first.
+
+Configure `network.proxy-nodes` in the backend YAML to advertise each node on the user connection page.
+
+```yaml
+network:
+  proxy-nodes:
+    - id: proxy-fra-01
+      host: proxy-fra-01.example.com
+      socks-port: 1080
+      https-port: 8443
+```
+
+## Install and verify in staging
+
+Set `EDGE_PROXY_IMAGE` to the approved release image in the Compose environment. Use a distinct project and accounting volume for each node. A registry digest pins the image selected by the deployment.
+
+```sh
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml config --quiet
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml pull edge-proxy
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml up -d --no-build --wait
+docker compose -p wraplink-proxy-fra-01 -f compose.proxy.yml ps
+```
+
+For a local build, check out a verified revision in the build context and use `up -d --build --wait` with a versioned local image tag. Compose health uses the readiness endpoint. If health fails, check node registration, DNS policy freshness, TLS file access, and spool access. Run `docker compose exec edge-proxy /edge-proxy healthcheck` with the same project and Compose file to check liveness independently.
+
+Connect using test credentials over both TLS protocols and verify traffic against a controlled destination. Confirm live sessions, administrator disconnect, and upload and download charges. In the Proxy reservation protocol, an expired reservation that was never activated releases its hold. A finalized settlement survives restarts in the accounting volume and can be replayed idempotently. Startup also finalizes abandoned write checkpoints when their completed byte counts reached disk. A checkpoint with a pending write is evidence of an uncertain byte count. Preserve it and the corresponding hold for reconciliation.
+
+## Upgrade and rollback
+
+1. Record the current image digest, backend revision, Compose project name, node ID, and accounting volume. Back up the backend database before applying migrations.
+2. Install a compatible backend, apply migrations, then update the edge image. Keep the node ID and accounting volume attached.
+3. For edge rollback, restore the previous image and configuration, then recreate the service with `up -d --no-build --wait`. Retain the compatible backend until every newer edge has stopped.
+4. Before backend schema rollback, stop dependent edges and reconcile outstanding settlements. Keep the accounting volume and database backup. Verify the previous schema and image together in staging.
+
+## Full Route staging and upgrade order
+
+The Backend branch reserves migration 112 for saved network metadata. Apply the matching migrations through 125 before installing the matching agents. Versions 120 and 121 enable activation and rotating tickets. Version 122 adds the SNI ledger binding, 123 adds the Full Route allocation binding, 124 allows unlimited Full Route to settle actual counters, and 125 records operator reconciliation evidence. Databases that applied the earlier draft numbering need a fresh staging database or a reviewed schema reconciliation.
+
+1. Drain legacy listeners and existing route connections. Keep all previously owned route IPs in the node's protected inventory until their conntrack state has drained. Preserve accounting volumes. Flush all legacy usage outboxes and verify that Backend accepted their final reports before enabling strict quota.
+2. Upgrade Backend and DNS Control. Start strict Edge Agents with shared allocations, a session agent token, HTTPS, the persistent usage outbox, and `WRAPLINK_ROUTE_SHARED_QUOTA=true`. Disable legacy Full Route reporting and local OUTPUT DNAT. Enable `WRAPLINK_SNI_SHARED_QUOTA=true` on any node advertising SNI.
+3. After the drain, set `WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA=true` on Backend and DNS Control. The control planes deny new allocation or grant requests from agents without the quota capability. Backend also rejects legacy post-forwarding usage reports while strict quota is enabled. Preserve any outbox rejected after cutover and reconcile it separately before closing the migration. Admission checks cannot revoke forwarding already cached by an old process. Keep legacy ingress fenced during the upgrade and rollback.
+4. Verify actual admitted TCP and UDP traffic. Route budgets count L3 packets and both directions, including headers and retransmissions. SNI and Proxy count stream bytes. Unlimited Full Route bypasses the kernel byte cap and keeps its expiry and directional accounting.
+
+## Reconciling an interrupted allowance
+
+Keep the journal and any surviving counters. After fencing the affected sender and confirming the allowance has expired, a network-management administrator can submit a verified result to `POST /api/v1/admin/network/usage/reconcile`. Supply `id`, `upload_bytes`, `download_bytes`, and `evidence` describing the independent measurement. Identical retries are idempotent and conflicting retries are rejected. A pending socket write or missing kernel counter does not establish a zero count. For interrupted Proxy or SNI writes and lost Full Route counters, the owning edge checks Backend for the audited settlement receipt before removing the stale journal. The SNI journal records the allowance before activation and persists confirmed counts before retrying settlement. If the journal proves that a write never started, the agent can settle zero after expiry. Upgrade Backend before agents so that the receipt endpoints are available.
+
+## Isolated release qualification
+
+The [shared quota lab](../scripts/shared-quota-lab/) runs live Backend and PostgreSQL, two Edge Proxy processes, and separate SNI and Full Route forwarding nodes. It drives all five paths against one limited subscription. The origins measure SNI and Proxy bytes and a separate, later netfilter hook measures admitted Full Route L3 bytes. The lab checks legacy outbox drain and ingress fencing before switching Backend to strict mode. It then verifies SNI and Full Route recovery after process kills, preserves an activated hold after injected counter loss, and rolls one Proxy node back to a recorded revision against the same schema and spool.
+
+Use a disposable Linux host with Docker networking and the required network namespace capabilities. Keep sibling checkouts of Backend, Edge Agent, Edge Proxy and Platform. Provision a dedicated local PostgreSQL database named `wraplink_combined_lab` in a test container and apply Backend migrations through 125. The runner takes its loopback DSN from `WRAPLINK_LAB_DATABASE_URL` and the container name from `WRAPLINK_LAB_DB_CONTAINER`. It leaves the lab database and captures available for inspection, including the deliberate unresolved hold.
+
+```bash
+export WRAPLINK_LAB_BIN_DIR="$(mktemp -d)"
+export WRAPLINK_LAB_ROLLBACK_REF=6a95274482c058e8abff39cc992270c5037f9102
+bash scripts/shared-quota-lab/build.sh
+docker build -t wraplink-quota-lab:local scripts/shared-quota-lab
+docker network create --internal --subnet=11.77.42.0/28 wraplink-combined-lab
+python3 scripts/shared-quota-lab/run.py
+docker network rm wraplink-combined-lab
+```
+
+To exercise the Compose deployment and image rollback, set `WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE` and `WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE` to two locally available Edge Proxy images. The runner uses the Platform Compose service with loopback listeners and one accounting volume across both revisions.
+
+The lab's fixed address range is confined to the internal Docker network. Keep the production ingress fence and drain verification as deployment steps for the actual legacy fleet.
+
+## Production release gate
+
+The opt-in Full Route agent closes admission before persisting its final counters. Process restarts can recover surviving counters by reservation ID. A kernel restart can destroy counters, and a process crash can interrupt a socket write before the final count reaches disk. Keep those holds and the local journals for reconciliation. The deploy flags remain disabled by default.
+
+When rolling back, fence legacy ingress first. Keep a compatible Backend and the accounting volumes until every open reservation has been settled or reconciled. A schema rollback can refuse to run while newer accounting rows would violate the old constraints. Never delete those rows to force a downgrade.
