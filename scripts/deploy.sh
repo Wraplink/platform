@@ -13,9 +13,10 @@ esac
 if [[ "$mode" == proxy ]]; then
   shift
   options=(--build)
+  http=false
   for option in "$@"; do
     case "$option" in
-      --http) files+=(-f compose.proxy-http.yml) ;;
+      --http) http=true ;;
       --image) options=(--no-build --pull always) ;;
       *) echo "Usage: bash scripts/deploy.sh proxy [--image] [--http]" >&2; exit 2 ;;
     esac
@@ -25,6 +26,25 @@ if [[ "$mode" == proxy ]]; then
     echo "Create the Proxy host .env as described in docs/edge-proxy.md" >&2
     exit 1
   fi
+  compose_env=$("${proxy_command[@]}" config --environment)
+  existing=$("${proxy_command[@]}" ps -aq edge-proxy)
+  running_env=""
+  if [[ -n "$existing" ]]; then
+    running_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$existing")
+  fi
+  enabled() {
+    local key=$1
+    if grep -qx "${key}=true" <<< "$compose_env"; then
+      return 0
+    fi
+    if grep -q "^${key}=" <<< "$compose_env"; then
+      return 1
+    fi
+    grep -qx "${key}=true" <<< "$running_env"
+  }
+  if enabled EDGE_PROXY_SOCKS5_ENABLED; then proxy_command+=(-f compose.proxy-socks5.yml); fi
+  if [[ "$http" == true ]] || enabled EDGE_PROXY_HTTP_ENABLED; then proxy_command+=(-f compose.proxy-http.yml); fi
+  unset compose_env running_env
   "${proxy_command[@]}" up -d "${options[@]}" --wait edge-proxy
   exit
 fi

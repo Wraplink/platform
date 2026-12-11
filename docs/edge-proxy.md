@@ -81,7 +81,7 @@ Connect using test credentials over both TLS protocols and verify traffic agains
 
 The Platform deployment leaves plaintext HTTP disabled by default. After Backend migration 126, use `bash scripts/deploy.sh proxy --image --http` with the approved image, or `bash scripts/deploy.sh proxy --http` to build from the approved local source. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
 
-To disable plaintext while keeping the new image, run `bash scripts/deploy.sh proxy --image` (registry image) or `bash scripts/deploy.sh proxy` (local build) with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
+To disable plaintext HTTP while keeping the new image, set `EDGE_PROXY_HTTP_ENABLED=false` in the Compose .env and run `bash scripts/deploy.sh proxy --image` (registry image) or `bash scripts/deploy.sh proxy` (local build) with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
 
 Merge Backend first, then Edge Proxy, Platform and Web. Roll out the Backend migration and API first. Roll out the supported Edge Proxy image through the opt-in Platform or standalone Compose files before advertising a public HTTP port. Proxy authorization is checked directly by Backend at each node, so an authorization applies immediately to eligible nodes without a distributed allowlist refresh. Active tickets renew at most every 20 seconds, with a five-second backend request timeout. Revoke a user's authorization in Admin Network, or issue a targeted disconnect from Online Network Sessions. Tunnels retain the existing durable usage spool and shared subscription ledger.
 
@@ -187,3 +187,19 @@ unset proxy_db_url
 git -C services/backend switch --detach "$(cat .backend.before-proxy-http)"
 "${central[@]}" up -d --no-deps --build backend
 ```
+
+## Standard SOCKS5 TCP
+
+After Backend migration 127 and a compatible Edge Proxy upgrade, set
+`EDGE_PROXY_SOCKS5_ENABLED=true` in the Compose .env and run the existing
+`bash scripts/deploy.sh proxy` command, or add `--image` for a registry image.
+The default publish port is TCP 1081. Set `EDGE_PROXY_SOCKS5_BIND_IP`
+to the intended ingress IP after testing on loopback. Keep the existing project
+name and accounting volume. To disable the listener, set
+`EDGE_PROXY_SOCKS5_ENABLED=false` explicitly. The same persistence applies to
+`EDGE_PROXY_HTTP_ENABLED`; `--http` still opts in for that deployment.
+
+Use remote DNS in standard SOCKS5 clients so the proxy receives the destination
+domain. Only open TCP for this listener. The
+[Edge Proxy protocol guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/standard-proxy-compatibility.md)
+covers authentication, rollback and the physical PS5 acceptance checklist.
