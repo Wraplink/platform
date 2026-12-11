@@ -2,6 +2,7 @@ name: Proxy deployment checks
 on:
   push:
     paths:
+      - scripts/install-proxy-certbot-hook.sh
       - compose.proxy.yml
       - compose.proxy-http.yml
       - compose.yml
@@ -16,6 +17,7 @@ on:
       - .github/workflows/proxy-deploy-check.yml
   pull_request:
     paths:
+      - scripts/install-proxy-certbot-hook.sh
       - compose.proxy.yml
       - compose.proxy-http.yml
       - compose.yml
@@ -39,6 +41,7 @@ jobs:
         run: |
           bash -n scripts/shared-quota-lab/build.sh
           bash -n scripts/deploy.sh
+          bash -n scripts/install-proxy-certbot-hook.sh
           bash -n scripts/checkout.sh
           grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh
           python3 -m py_compile scripts/shared-quota-lab/run.py
@@ -49,6 +52,10 @@ jobs:
         run: |
           docker compose -f compose.proxy.yml config --quiet
           docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --quiet
+          docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -e '
+            .services["edge-proxy"] as $proxy |
+            $proxy.environment.EDGE_PROXY_TLS_BUNDLE_FILE == "/run/proxy-tls/tls.pem"
+            and ($proxy.ports | map(.target) | sort) == [1080, 8080, 8443]'
           test "$(docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -r '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_ENABLED')" = true
       - name: Validate the SNI accounting override
         env:
