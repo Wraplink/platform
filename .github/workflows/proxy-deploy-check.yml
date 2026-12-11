@@ -10,6 +10,7 @@ on:
       - scripts/compare-proxy-tcp.py
       - compose.yml
       - scripts/deploy.sh
+      - scripts/test-proxy-deploy-overlays.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -28,6 +29,7 @@ on:
       - scripts/compare-proxy-tcp.py
       - compose.yml
       - scripts/deploy.sh
+      - scripts/test-proxy-deploy-overlays.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -47,6 +49,7 @@ jobs:
         run: |
           bash -n scripts/shared-quota-lab/build.sh
           bash -n scripts/deploy.sh
+          bash scripts/test-proxy-deploy-overlays.sh
           bash -n scripts/install-proxy-certbot-hook.sh
           bash -n scripts/checkout.sh
           grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh
