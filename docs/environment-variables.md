@@ -368,11 +368,11 @@ Check the edge logs for collection and delivery failures.
 - Set `WRAPLINK_ROUTE_SHARED_QUOTA=true` on Full Route edges. Enable shared allocations and configure the protected route IP inventory. Set `EDGE_ROUTE_USAGE_ENABLED=false` and disable local OUTPUT DNAT. Full Route quotas count admitted IP packet bytes, including headers and retransmissions.
 - Enable `WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA=true` on Backend and DNS Control after the legacy listener and outbox drain. This rejects legacy allocation requests and unreserved edge usage reports. Keep the legacy ingress fence in place through cutover and rollback.
 
-Apply Backend migrations through 125 first. Follow the [Edge Proxy cutover and recovery procedure](edge-proxy.md#full-route-staging-and-upgrade-order).
+Apply Backend migrations through at least 129 first. Follow the [Edge Proxy cutover and recovery procedure](edge-proxy.md#full-route-staging-and-upgrade-order).
 
 ## Edge Proxy deployment
 
-Set the Backend flags on the central host and the node configuration on each Proxy host. Apply Backend migrations through 125 before enabling Proxy.
+Set the Backend flags on the central host and the node configuration on each Proxy host. Apply Backend migrations through at least 129 before enabling Proxy.
 
 | Central Backend variable | Purpose |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Edge Proxy deployment
 
-For staging, install the matching backend and apply its Proxy migrations through 126 before starting HTTP-capable Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
+For staging, install the matching backend and apply its Proxy migrations through at least 129 before starting HTTP-capable Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
 
 From the Platform root, run `bash scripts/checkout.sh` to clone or fast-forward update all service repositories, including `services/edge-proxy`. Review and select the approved Edge Proxy revision before building, or set `EDGE_PROXY_SOURCE` to an alternative checkout path. Registry-image deployments do not require a local Edge Proxy checkout. Copy `config/edge-proxy.env.example` to a private environment file for each node, fill in the secrets and resolver address, and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
 
@@ -79,7 +79,7 @@ Connect using test credentials over both TLS protocols and verify traffic agains
 
 ## Enable the HTTP listener
 
-The Platform deployment leaves plaintext HTTP disabled by default. After Backend migration 126, use `bash scripts/deploy.sh proxy --image --http` with the approved image, or `bash scripts/deploy.sh proxy --http` to build from the approved local source. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
+The Platform deployment leaves plaintext HTTP disabled by default. After applying Backend migrations through at least 129, use `bash scripts/deploy.sh proxy --image --http` with the approved image, or `bash scripts/deploy.sh proxy --http` to build from the approved local source. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
 
 To disable plaintext HTTP while keeping the new image, set `EDGE_PROXY_HTTP_ENABLED=false` in the Compose .env and run `bash scripts/deploy.sh proxy --image` (registry image) or `bash scripts/deploy.sh proxy` (local build) with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
 
@@ -110,7 +110,7 @@ For externally managed certificates, call the approved checkout's `scripts/setup
 
 ## Full Route staging and upgrade order
 
-The Backend branch reserves migration 112 for saved network metadata. Apply the matching migrations through 125 before installing the matching agents. Versions 120 and 121 enable activation and rotating tickets. Version 122 adds the SNI ledger binding, 123 adds the Full Route allocation binding, 124 allows unlimited Full Route to settle actual counters, and 125 records operator reconciliation evidence. Databases that applied the earlier draft numbering need a fresh staging database or a reviewed schema reconciliation.
+The Backend branch reserves migration 112 for saved network metadata. For this release, apply the matching migrations through at least 129 before installing the matching agents. Versions 120 and 121 enable activation and rotating tickets. Version 122 adds the SNI ledger binding, 123 adds the Full Route allocation binding, 124 allows unlimited Full Route to settle actual counters, and 125 records operator reconciliation evidence. Databases that applied the earlier draft numbering need a fresh staging database or a reviewed schema reconciliation.
 
 1. Drain legacy listeners and existing route connections. Keep all previously owned route IPs in the node's protected inventory until their conntrack state has drained. Preserve accounting volumes. Flush all legacy usage outboxes and verify that Backend accepted their final reports before enabling strict quota.
 2. Upgrade Backend and DNS Control. Start strict Edge Agents with shared allocations, a session agent token, HTTPS, the persistent usage outbox, and `WRAPLINK_ROUTE_SHARED_QUOTA=true`. Disable legacy Full Route reporting and local OUTPUT DNAT. Enable `WRAPLINK_SNI_SHARED_QUOTA=true` on any node advertising SNI.
@@ -125,7 +125,7 @@ Keep the journal and any surviving counters. After fencing the affected sender a
 
 The [shared quota lab](../scripts/shared-quota-lab/) runs live Backend and PostgreSQL, two Edge Proxy processes, and separate SNI and Full Route forwarding nodes. It drives all five paths against one limited subscription. The origins measure SNI and Proxy bytes and a separate, later netfilter hook measures admitted Full Route L3 bytes. The lab checks legacy outbox drain and ingress fencing before switching Backend to strict mode. It then verifies SNI and Full Route recovery after process kills, preserves an activated hold after injected counter loss, and rolls one Proxy node back to a recorded revision against the same schema and spool.
 
-Use a disposable Linux host with Docker networking and the required network namespace capabilities. Keep sibling checkouts of Backend, Edge Agent, Edge Proxy and Platform. Provision a dedicated local PostgreSQL database named `wraplink_combined_lab` in a test container and apply Backend migrations through 125. The runner takes its loopback DSN from `WRAPLINK_LAB_DATABASE_URL` and the container name from `WRAPLINK_LAB_DB_CONTAINER`. It leaves the lab database and captures available for inspection, including the deliberate unresolved hold.
+Use a disposable Linux host with Docker networking and the required network namespace capabilities. Keep sibling checkouts of Backend, Edge Agent, Edge Proxy and Platform. Provision a dedicated local PostgreSQL database named `wraplink_combined_lab` in a test container and apply Backend migrations through at least 129. The runner takes its loopback DSN from `WRAPLINK_LAB_DATABASE_URL` and the container name from `WRAPLINK_LAB_DB_CONTAINER`. It leaves the lab database and captures available for inspection, including the deliberate unresolved hold.
 
 ```bash
 export WRAPLINK_LAB_BIN_DIR="$(mktemp -d)"
@@ -165,7 +165,7 @@ git -C services/backend switch --detach "${BACKEND_RELEASE:?Set the approved Bac
 "${central[@]}" up -d --no-deps --build backend
 ```
 
-Check Backend readiness and enable the approved Edge Proxy release using the standalone guide or the Platform overlay above. Then update Web.
+Confirm the migration reports version 129 or later with `dirty = false`. Check Backend readiness and enable the approved Edge Proxy release using the standalone guide or the Platform overlay above. Then update Web.
 
 ```sh
 git -C services/web fetch origin
@@ -173,7 +173,7 @@ git -C services/web switch --detach "${WEB_RELEASE:?Set the approved Web release
 "${central[@]}" up -d --no-deps --build web
 ```
 
-For central rollback, first disable HTTP ingress on every Proxy node, restore compatible edge binaries, and verify pending spools and reconciliation with the new Backend. Keeping the additive schema and Backend in place is sufficient for an edge-only rollback. To roll back Backend and schema together, confirm the database reports version 126 and `dirty = false`. These commands assume there are no later migrations.
+For central rollback, first disable HTTP ingress on every Proxy node, restore compatible edge binaries, and verify pending spools and reconciliation with the new Backend. Keeping the additive schema and Backend in place is sufficient for an edge-only rollback. Keep the schema in place for an application rollback unless the target Backend requires a downgrade. The example below is only for a database at clean version 129 whose target Backend supports version 128. Export the CIDR list first. Migration 129’s down migration deletes the restrictions table. Review the exact starting and target versions before any other schema rollback.
 
 ```sh
 set +x
@@ -190,7 +190,7 @@ git -C services/backend switch --detach "$(cat .backend.before-proxy-http)"
 
 ## Standard SOCKS5 TCP
 
-After Backend migration 127 and a compatible Edge Proxy upgrade, set
+After applying Backend migrations through at least 129 and upgrading to a compatible Edge Proxy, set
 `EDGE_PROXY_SOCKS5_ENABLED=true` in the Compose .env and run the existing
 `bash scripts/deploy.sh proxy` command, or add `--image` for a registry image.
 The default publish port is TCP 1081. Set `EDGE_PROXY_SOCKS5_BIND_IP`
@@ -204,7 +204,7 @@ domain. Only open TCP for this listener. The
 [Edge Proxy protocol guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/standard-proxy-compatibility.md)
 covers authentication, rollback and the physical PS5 acceptance checklist.
 
-## Enable SOCKS5 UDP after migration 128
+## Enable SOCKS5 UDP after applying migrations through 129
 
 Set these variables in the Compose .env using the actual client-reachable
 address and host bind address. Persist the settings across upgrades.
@@ -223,7 +223,7 @@ same project, certificate directory and accounting volume. Forward only the
 configured UDP range and preserve inbound source IP and port. The node badge
 reflects reported readiness. Verify external reachability separately. To roll
 back, set `EDGE_PROXY_SOCKS5_UDP_ENABLED=false`, fence the UDP range, and
-withdraw the UDP-capable image before rolling back Backend schema 128.
+withdraw the UDP-capable image before rolling back its Backend schema. Keeping migrations applied is preferred for an Edge-only rollback.
 
 ### Repeat the TCP comparison
 
@@ -262,7 +262,7 @@ relay and UDP framing are excluded from these counters.
 
 ### Proxy security policy
 
-Apply Backend migration 129 to manage Proxy destination CIDR restrictions. These restrictions take precedence over numeric gaming allowlists. A shared IP can serve multiple domains. Use a CIDR restriction when the entire address must be inaccessible. Edge Proxy never uses reverse DNS as domain identity.
+Apply Backend migrations through at least 129. Manage Proxy destination CIDRs under **Admin → Domain resolution policies → Proxy destination restrictions**. These restrictions take precedence over numeric gaming allowlists. A shared IP can serve multiple domains. Use a CIDR restriction when the entire address must be inaccessible. Edge Proxy never uses reverse DNS as domain identity.
 
 The plaintext SOCKS5 listener defaults to IP authorization. Plaintext passwords require explicit `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED=true`. TLS SOCKS5 credentials continue to work. UDP is disabled by default. When enabled, clients must declare a stable public UDP source port and send datagrams from the TCP peer IP and that port. Clients that send wildcard source ports cannot use this mode. Standard SOCKS5 UDP carries no packet authentication.
 

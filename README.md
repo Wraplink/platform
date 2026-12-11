@@ -76,7 +76,7 @@ Follow the [Edge Proxy installation guide](docs/edge-proxy.md#install-and-verify
 | `bash scripts/deploy.sh proxy --image` | Approved registry image, TLS listeners |
 | `bash scripts/deploy.sh proxy --image --http` | Approved registry image, including PS5 HTTP Proxy |
 
-HTTP is opt-in and defaults to loopback. Apply Backend migration 126 and verify IP authorization before exposing the HTTP port. PS5 users enter the advertised public IPv4 and HTTP port after connecting in the dashboard. Keep the same Compose project and accounting volume across upgrades. See the [HTTP listener configuration and rollback guide](docs/edge-proxy.md#enable-the-http-listener).
+HTTP is opt-in and defaults to loopback. Apply Backend migrations through 129 and verify IP authorization before exposing the HTTP port. PS5 users enter the advertised public IPv4 and HTTP port after connecting in the dashboard. Keep the same Compose project and accounting volume across upgrades. See the [HTTP listener configuration and rollback guide](docs/edge-proxy.md#enable-the-http-listener).
 
 ### Configuration and secrets
 
