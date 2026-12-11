@@ -29,11 +29,12 @@ Configure `network.proxy-nodes` in the backend YAML to advertise each node on th
 ```yaml
 network:
   proxy-nodes:
-    - id: proxy-fra-01
-      host: proxy-fra-01.example.com
+    - id: proxy-eu-01
+      host: proxy-eu-01.wraplink.ir
       socks-port: 1080
       https-port: 8443
       http-port: 8080
+      public-ipv4: 185.194.191.11
 ```
 
 ## Install and verify in staging
@@ -70,7 +71,7 @@ Connect using test credentials over both TLS protocols and verify traffic agains
 
 ## Enable the HTTP listener
 
-The Platform deployment leaves plaintext HTTP disabled by default. After Backend migration 126, use `bash scripts/deploy.sh proxy --image --http` with the approved image. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure the matching advertised endpoint under `network.proxy-nodes` or in Admin Network. DNS-only records and a direct, source-preserving TCP path are required.
+The Platform deployment leaves plaintext HTTP disabled by default. After Backend migration 126, use `bash scripts/deploy.sh proxy --image --http` with the approved image. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
 
 To disable plaintext while keeping the new image, run `bash scripts/deploy.sh proxy --image` with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
 
