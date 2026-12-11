@@ -43,6 +43,10 @@ if [[ "$mode" == proxy ]]; then
     grep -qx "${key}=true" <<< "$running_env"
   }
   if enabled EDGE_PROXY_SOCKS5_ENABLED; then proxy_command+=(-f compose.proxy-socks5.yml); fi
+  if enabled EDGE_PROXY_SOCKS5_UDP_ENABLED; then
+  enabled EDGE_PROXY_SOCKS5_ENABLED || { echo "SOCKS5 UDP requires EDGE_PROXY_SOCKS5_ENABLED=true" >&2; exit 2; }
+  proxy_command+=(-f compose.proxy-socks5-udp.yml)
+fi
   if [[ "$http" == true ]] || enabled EDGE_PROXY_HTTP_ENABLED; then proxy_command+=(-f compose.proxy-http.yml); fi
   unset compose_env running_env
   "${proxy_command[@]}" up -d "${options[@]}" --wait edge-proxy

@@ -203,3 +203,58 @@ Use remote DNS in standard SOCKS5 clients so the proxy receives the destination
 domain. Only open TCP for this listener. The
 [Edge Proxy protocol guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/standard-proxy-compatibility.md)
 covers authentication, rollback and the physical PS5 acceptance checklist.
+
+## Enable SOCKS5 UDP after migration 128
+
+Set these variables in the Compose .env using the actual client-reachable
+address and host bind address. Persist the settings across upgrades.
+
+```dotenv
+EDGE_PROXY_SOCKS5_ENABLED=true
+EDGE_PROXY_SOCKS5_UDP_ENABLED=true
+EDGE_PROXY_SOCKS5_UDP_ADVERTISE=198.51.100.10
+EDGE_PROXY_SOCKS5_BIND_IP=198.51.100.10
+EDGE_PROXY_SOCKS5_UDP_PORTS=41000-41063
+```
+
+On an approved edge deployment, run `bash scripts/deploy.sh proxy` or
+`bash scripts/deploy.sh proxy --image` for the registry release. Keep the
+same project, certificate directory and accounting volume. Forward only the
+configured UDP range and preserve inbound source IP and port. The node badge
+reflects reported readiness. Verify external reachability separately. To roll
+back, set `EDGE_PROXY_SOCKS5_UDP_ENABLED=false`, fence the UDP range, and
+withdraw the UDP-capable image before rolling back Backend schema 128.
+
+### Repeat the TCP comparison
+
+Run WrapLink and the V2Ray baseline on the same host with the same firewall and
+client and origin paths. Use matching HTTP or SOCKS5 configurations on an
+isolated network. Authorize the benchmark source in WrapLink and serve a fixed
+HTTPS object from a separate origin. The script alternates ordering across two
+rounds, checks the response size each time, and reports aggregate goodput,
+median TCP connect time, and p95 first-byte and completion times.
+
+```sh
+python3 scripts/compare-proxy-tcp.py \
+  --wraplink http://127.0.0.1:8080 --v2ray http://127.0.0.1:18080 \
+  --interface CLIENT_IP --url https://isolated.example:9443/ \
+  --bytes 1048576 --requests 16 --concurrency 4
+```
+
+In the isolated HTTP CONNECT smoke run with V2Ray 5.53.0, each round retrieved
+16 MiB per proxy. WrapLink measured 194.0 and 246.8 Mbps; V2Ray measured 756.3
+and 708.3 Mbps. WrapLink p95 completion time was 168.4 and 127.2 ms versus
+42.2 and 42.7 ms. The V2Ray baseline used direct forwarding; its path had no
+WrapLink authorization, accounting, or journal writes. These are fixture
+results. Production capacity and UDP performance require separate measurement.
+
+### Independently measured accounting
+
+In the two-node PostgreSQL lab, the origin counted 262,144 TCP payload bytes
+and 72,000 UDP payload bytes across simultaneous SOCKS5 flows. Backend settled
+334,144 bytes on the shared subscription. A separate quota test admitted
+exactly 1,800 measured UDP bytes, settled 1,800 bytes, and then stopped.
+Killing an active node after its completed UDP checkpoint recovered another
+1,800 measured bytes on restart. The active UDP association closed on both
+remote disconnect and subscription expiration. Traffic sent only to a SOCKS
+relay and UDP framing are excluded from these counters.
