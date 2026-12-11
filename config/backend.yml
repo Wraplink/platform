@@ -34,6 +34,14 @@ network:
     host: ""
     port: 0
     protocol: ""
+  # Configure each HTTP-capable Proxy node with its own public IPv4.
+  # proxy-nodes:
+  #   - id: proxy-eu-01
+  #     host: proxy-eu-01.wraplink.ir
+  #     public-ipv4: 185.194.191.11
+  #     http-port: 8080
+  #     https-port: 8443
+  #     socks-port: 1080
 cors:
   allowed-origins:
     - ${FRONTEND_URL}

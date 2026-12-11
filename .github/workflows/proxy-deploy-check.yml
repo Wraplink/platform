@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - compose.proxy.yml
+      - compose.proxy-http.yml
       - compose.yml
       - scripts/deploy.sh
       - docs/environment-variables.md
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - compose.proxy.yml
+      - compose.proxy-http.yml
       - compose.yml
       - scripts/deploy.sh
       - docs/environment-variables.md
@@ -40,7 +42,10 @@ jobs:
         env:
           EDGE_PROXY_ENV_FILE: config/edge-proxy.env.example
           EDGE_PROXY_TLS_DIR: /tmp/wraplink-test-tls
-        run: docker compose -f compose.proxy.yml config --quiet
+        run: |
+          docker compose -f compose.proxy.yml config --quiet
+          docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --quiet
+          test "$(docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -r '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_ENABLED')" = true
       - name: Validate the SNI accounting override
         env:
           DNS_CONTROL_API_URL: https://dns.example.invalid
