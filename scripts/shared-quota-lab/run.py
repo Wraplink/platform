@@ -55,7 +55,7 @@ def token(user,sid):
     return (unsigned+b"."+enc(hmac.digest(jwt_key.encode(),unsigned,"sha256"))).decode()
 user,admin,plan,sub,user_sid,admin_sid=[str(uuid.uuid4()) for _ in range(6)]
 backend_port,socks_port,https_port,health_port=[free() for _ in range(4)]
-subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost,IP:127.0.0.1,IP:11.77.42.1","-out",str(root/"cert"),"-keyout",str(root/"key")],check=True,capture_output=True)
+subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost,IP:127.0.0.1,IP:11.77.42.1","-addext","basicConstraints=critical,CA:FALSE","-out",str(root/"cert"),"-keyout",str(root/"key")],check=True,capture_output=True)
 tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain(root/"cert",root/"key")
 trust=ssl.create_default_context(cafile=str(root/"cert"))
@@ -122,7 +122,7 @@ try:
     env=os.environ | dict(NO_PROXY="127.0.0.1,11.77.42.1",no_proxy="127.0.0.1,11.77.42.1",EDGE_PROXY_NODE_ID=node,EDGE_PROXY_REGION="isolated",EDGE_PROXY_AUTH_TOKEN=node_secret,EDGE_PROXY_NETWORK_CONTROL_KEY=control,EDGE_PROXY_BACKEND_URL=f"https://11.77.42.1:{gateway.server_port}",EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool"),EDGE_PROXY_DNS_ADDRESS=f"127.0.0.1:{dns.server_address[1]}",EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{socks_port}",EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{https_port}",EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{health_port}",SSL_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_KEY_FILE=str(root/"key"))
     plain_socks5 = os.getenv("WRAPLINK_LAB_PLAIN_SOCKS5") == "true"
     if plain_socks5:
-        env.update(EDGE_PROXY_SOCKS5_ENABLED="true", EDGE_PROXY_SOCKS5_PORT=str(free()))
+        env.update(EDGE_PROXY_SOCKS5_ENABLED="true", EDGE_PROXY_IP_AUTH_ENABLED="true", EDGE_PROXY_SOCKS5_PORT=str(free()))
 
     os.chmod(root, 0o755)
     limit=13*1024*1024
