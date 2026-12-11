@@ -6,6 +6,7 @@ on:
       - compose.proxy-http.yml
       - compose.yml
       - scripts/deploy.sh
+      - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
       - compose.edge.yml
@@ -19,6 +20,7 @@ on:
       - compose.proxy-http.yml
       - compose.yml
       - scripts/deploy.sh
+      - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
       - compose.edge.yml
@@ -37,6 +39,8 @@ jobs:
         run: |
           bash -n scripts/shared-quota-lab/build.sh
           bash -n scripts/deploy.sh
+          bash -n scripts/checkout.sh
+          grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh
           python3 -m py_compile scripts/shared-quota-lab/run.py
       - name: Validate the Proxy Compose configuration
         env:
