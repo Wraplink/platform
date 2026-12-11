@@ -16,7 +16,7 @@ From the Platform root, run `bash scripts/checkout.sh` to clone or fast-forward 
 | `EDGE_PROXY_DIAL_TIMEOUT` | Destination connection timeout, default 10s |
 | `EDGE_PROXY_HANDSHAKE_TIMEOUT` | Client negotiation timeout, default 10s |
 
-Set `EDGE_PROXY_TLS_DIR` in the Compose environment to a directory with `fullchain.pem` and `privkey.pem`. Give the container user 10001 read access, keep the private key restricted, and recreate the container after certificate renewal. The SOCKS5 and HTTPS CONNECT listeners accept TLS. Use HTTPS CONNECT clients with proxy TLS support and SOCKS5 clients that can establish TLS to the proxy or use a local TLS wrapper. Use DNS-only Cloudflare records for these TCP ports unless a Cloudflare product explicitly supports proxying the transport. Keep HTTPS backend origin verification enabled.
+Set `EDGE_PROXY_TLS_DIR` in the Compose environment to a directory with `fullchain.pem` and `privkey.pem`. Give the container user 10001 read access and keep the private key restricted. Edge Proxy loads renewed certificates for new TLS handshakes without recreating the container. The SOCKS5 and HTTPS CONNECT listeners accept TLS. Use HTTPS CONNECT clients with proxy TLS support and SOCKS5 clients that can establish TLS to the proxy or use a local TLS wrapper. Use DNS-only Cloudflare records for these TCP ports unless a Cloudflare product explicitly supports proxying the transport. Keep HTTPS backend origin verification enabled.
 
 Publish TCP 1080 and 8443, or set `EDGE_PROXY_SOCKS_PORT` and `EDGE_PROXY_HTTPS_PORT`. Allow outbound TCP to public destinations and DNS to the configured resolver. Restrict access to private, link-local, and infrastructure networks at the firewall. The local health listener serves `/health/live` for liveness and `/health/ready` for policy freshness and recent backend registration. Startup gates listeners on backend registration and initial policy sync.
 
@@ -84,6 +84,22 @@ The Platform deployment leaves plaintext HTTP disabled by default. After Backend
 To disable plaintext while keeping the new image, run `bash scripts/deploy.sh proxy --image` (registry image) or `bash scripts/deploy.sh proxy` (local build) with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
 
 Merge Backend first, then Edge Proxy, Platform and Web. Roll out the Backend migration and API first. Roll out the supported Edge Proxy image through the opt-in Platform or standalone Compose files before advertising a public HTTP port. Proxy authorization is checked directly by Backend at each node, so an authorization applies immediately to eligible nodes without a distributed allowlist refresh. Active tickets renew at most every 20 seconds, with a five-second backend request timeout. Revoke a user's authorization in Admin Network, or issue a targeted disconnect from Online Network Sessions. Tunnels retain the existing durable usage spool and shared subscription ledger.
+
+## TLS certificate renewal
+
+Upgrade Edge Proxy to a release with TLS reload support first. Use the same Compose project, and include `--http` when that deployment has the HTTP overlay enabled. On a direct-internet Edge Proxy host, install the Certbot hook from the approved Edge Proxy checkout:
+
+```sh
+sudo bash scripts/install-proxy-certbot-hook.sh \
+  /etc/letsencrypt/live/proxy-eu-01.wraplink.ir \
+  /etc/wraplink/proxy-tls proxy-eu-01.wraplink.ir
+sudo systemctl enable --now certbot.timer
+sudo certbot renew --dry-run
+```
+
+The wrapper uses `services/edge-proxy`; set `EDGE_PROXY_SOURCE` in its process environment when the checkout is elsewhere. The installer replaces the old standard hook and validates the current lineage. Remove superseded custom restart hooks. The new hook validates and atomically publishes the TLS bundle without invoking Compose. HTTP, HTTPS CONNECT and TLS SOCKS5 stay available, and existing sessions and accounting remain in place.
+
+For externally managed certificates, call the approved checkout's `scripts/setup-tls.sh CERT_DIRECTORY TLS_DIRECTORY TLS_HOSTNAME` after publication. The certificate manager can use the host's default CA trust bundle or provide its own with `SSL_CERT_FILE`. Monitor with `docker compose -p "$EDGE_PROXY_PROJECT_NAME" -f compose.proxy.yml exec -T edge-proxy /edge-proxy healthcheck tls`. That check warns fourteen days before expiry. A pre-reload image rollback needs a current validated PEM pair in `fullchain.pem` and `privkey.pem`.
 
 ## Upgrade and rollback
 
