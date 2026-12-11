@@ -2,7 +2,7 @@
 
 For staging, install the matching backend and apply its Proxy migrations through 126 before starting HTTP-capable Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
 
-Check out the verified Edge Proxy revision in `services/edge-proxy`, or set `EDGE_PROXY_SOURCE` to its path. Copy `config/edge-proxy.env.example` to a private environment file for each node, fill in the secrets and resolver address, and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
+From the Platform root, run `bash scripts/checkout.sh` to clone or fast-forward update all service repositories, including `services/edge-proxy`. Review and select the approved Edge Proxy revision before building, or set `EDGE_PROXY_SOURCE` to an alternative checkout path. Registry-image deployments do not require a local Edge Proxy checkout. Copy `config/edge-proxy.env.example` to a private environment file for each node, fill in the secrets and resolver address, and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
 
 | Variable | Value |
 | --- | --- |
@@ -39,10 +39,18 @@ network:
 
 ## Install and verify in staging
 
-On the Proxy host, install Docker Engine with Compose v2 and check out Platform. Create a private node configuration file, then fill in its token, Backend URL, control key, and resolver:
+On the Proxy host, install Docker Engine with Compose v2 and check out Platform. For a fresh local-build installation:
 
 ```sh
-install -m 600 config/edge-proxy.env.example .env.proxy
+git clone https://github.com/Wraplink/platform.git
+cd platform
+bash scripts/checkout.sh
+```
+
+For an existing Platform checkout, review local changes before running `git pull --ff-only` and `bash scripts/checkout.sh`. The checkout script updates all service repositories, not just Edge Proxy; use an explicitly approved revision for production builds. Create a private node configuration file only if it does not already exist, then fill in its token, Backend URL, control key, and resolver:
+
+```sh
+test -e .env.proxy || install -m 600 config/edge-proxy.env.example .env.proxy
 ```
 
 Create or update Platform’s `.env` on this host. Compose reads these settings when it creates the service:
@@ -71,9 +79,9 @@ Connect using test credentials over both TLS protocols and verify traffic agains
 
 ## Enable the HTTP listener
 
-The Platform deployment leaves plaintext HTTP disabled by default. After Backend migration 126, use `bash scripts/deploy.sh proxy --image --http` with the approved image. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
+The Platform deployment leaves plaintext HTTP disabled by default. After Backend migration 126, use `bash scripts/deploy.sh proxy --image --http` with the approved image, or `bash scripts/deploy.sh proxy --http` to build from the approved local source. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
 
-To disable plaintext while keeping the new image, run `bash scripts/deploy.sh proxy --image` with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
+To disable plaintext while keeping the new image, run `bash scripts/deploy.sh proxy --image` (registry image) or `bash scripts/deploy.sh proxy` (local build) with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
 
 Merge Backend first, then Edge Proxy, Platform and Web. Roll out the Backend migration and API first. Roll out the supported Edge Proxy image through the opt-in Platform or standalone Compose files before advertising a public HTTP port. Proxy authorization is checked directly by Backend at each node, so an authorization applies immediately to eligible nodes without a distributed allowlist refresh. Active tickets renew at most every 20 seconds, with a five-second backend request timeout. Revoke a user's authorization in Admin Network, or issue a targeted disconnect from Online Network Sessions. Tunnels retain the existing durable usage spool and shared subscription ledger.
 
