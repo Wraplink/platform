@@ -124,6 +124,8 @@ Replace `admin@example.com` in the SQL with your configured email. This checks t
 
 ### HTTPS / TLS offload
 
+See the [Cloudflare DNS and central TLS setup guide](docs/cloudflare-dns-tls.md) for DNS records, SSL/TLS mode, Let's Encrypt HTTP-01 and optional DNS-01 issuance, renewal and verification.
+
 Nginx publishes TCP 80/443, redirects normal HTTP traffic to HTTPS, and proxies requests to the Web container. The Go backend remains internal behind Next.js. Certificate files are mounted from `./letsencrypt`; obtain the initial certificate *before* `bash scripts/deploy.sh prod`:
 
 ```bash
