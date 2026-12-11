@@ -1,6 +1,6 @@
 # Wraplink Platform
 
-Central Docker Compose orchestration for [Web](https://github.com/Wraplink/web), [Backend](https://github.com/Wraplink/backend), [DNS Control](https://github.com/Wraplink/dns-control), and the optional privileged [Edge Agent](https://github.com/Wraplink/edge-agent). PostgreSQL 17 is used for the backend.
+Central Docker Compose orchestration for [Web](https://github.com/Wraplink/web), [Backend](https://github.com/Wraplink/backend), [DNS Control](https://github.com/Wraplink/dns-control), the optional privileged [Edge Agent](https://github.com/Wraplink/edge-agent), and [Edge Proxy](https://github.com/Wraplink/edge-proxy). PostgreSQL 17 is used for the backend.
 
 ## Quick start (development)
 
@@ -18,7 +18,7 @@ docker compose -f compose.yml -f compose.dev.yml -f compose.dns.yml ps
 
 Web: http://localhost:3000; backend http://localhost:7080. Public DNS forwards UDP/TCP 53 to DNS Control (development only as configured).
 
-Services are cloned into `services/` (ignored by Git). For a single-host production deployment run:
+`scripts/checkout.sh` clones or fast-forward updates Backend, DNS Control, Edge Agent, Edge Proxy and Web under `services/` (ignored by Git). For a single-host production deployment run:
 
 ```bash
 # Set APP_ENV=production, SECURE_COOKIES=true,
@@ -67,7 +67,16 @@ Do not start Edge Agent unless its public IPs, routes, nftables privileges and n
 
 ### Edge Proxy hosts
 
-Follow the [Edge Proxy installation guide](docs/edge-proxy.md#install-and-verify-in-staging) to configure the standalone Proxy host. Run `bash scripts/deploy.sh proxy --image` for an approved registry image or `bash scripts/deploy.sh proxy` to build from a local checkout.
+Follow the [Edge Proxy installation guide](docs/edge-proxy.md#install-and-verify-in-staging) to configure a dedicated Proxy host. Run `bash scripts/checkout.sh` to populate `services/edge-proxy` for local builds. Review and pin the approved source revision before deployment.
+
+| Command | Deployment |
+| --- | --- |
+| `bash scripts/deploy.sh proxy` | Local build, TLS listeners |
+| `bash scripts/deploy.sh proxy --http` | Local build, including PS5 HTTP Proxy |
+| `bash scripts/deploy.sh proxy --image` | Approved registry image, TLS listeners |
+| `bash scripts/deploy.sh proxy --image --http` | Approved registry image, including PS5 HTTP Proxy |
+
+HTTP is opt-in and defaults to loopback. Apply Backend migration 126 and verify IP authorization before exposing the HTTP port. PS5 users enter the advertised public IPv4 and HTTP port after connecting in the dashboard. Keep the same Compose project and accounting volume across upgrades. See the [HTTP listener configuration and rollback guide](docs/edge-proxy.md#enable-the-http-listener).
 
 ### Configuration and secrets
 
