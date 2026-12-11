@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p services
-for repo in backend dns-control edge-agent web; do
+for repo in backend dns-control edge-agent edge-proxy web; do
   if [[ -d "services/$repo/.git" ]]; then
     git -C "services/$repo" pull --ff-only
   elif [[ -e "services/$repo" ]]; then
