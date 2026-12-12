@@ -15,7 +15,7 @@ func main() {
 		serveTCP()
 	case "route-origin":
 		go serveTCP()
-		conn, err := net.ListenPacket("udp4", "198.19.0.2:47891")
+		conn, err := net.ListenPacket("udp", os.Args[2])
 		if err != nil {
 			panic(err)
 		}
@@ -29,9 +29,9 @@ func main() {
 			fmt.Printf("udp_received=%d\n", n)
 		}
 	default:
-		network := "tcp4"
+		network := "tcp"
 		if os.Args[1] == "udp" {
-			network = "udp4"
+			network = "udp"
 		}
 		conn, err := net.DialTimeout(network, os.Args[2], 4*time.Second)
 		if err != nil {
@@ -57,14 +57,14 @@ func main() {
 			}
 		} else {
 			block, times := bytes.Repeat([]byte("x"), 8192), 1024
-			if network == "udp4" {
+			if network == "udp" {
 				block, times = block[:1000], 6000
 			}
 			for i := 0; i < times; i++ {
 				if _, err := conn.Write(block); err != nil {
 					break
 				}
-				if network == "udp4" {
+				if network == "udp" {
 					time.Sleep(250 * time.Microsecond)
 				}
 			}
@@ -73,7 +73,7 @@ func main() {
 }
 
 func serveTCP() {
-	listener, err := net.Listen("tcp4", os.Args[2])
+	listener, err := net.Listen("tcp", os.Args[2])
 	if err != nil {
 		panic(err)
 	}

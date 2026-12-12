@@ -24,6 +24,13 @@ from concurrent.futures import ThreadPoolExecutor
 edge_mode = os.getenv("WRAPLINK_LAB_EDGE_MODE", "")
 if edge_mode not in ("", "gaming", "developer"):
     raise ValueError("expected gaming or developer")
+ipv6 = os.getenv("WRAPLINK_LAB_IPV6") == "true"
+if ipv6 and not edge_mode:
+    raise ValueError("IPv6 requires a Gaming or Developer run")
+client_ip, edge_ip, origin_ip = ("fd42:18::2", "fd42:18::1", "fd42:19::2") if ipv6 else ("198.18.0.2", "198.18.0.1", "198.19.0.2")
+edge_host = f"[{edge_ip}]" if ipv6 else edge_ip
+origin_host = f"[{origin_ip}]" if ipv6 else origin_ip
+prefix_len, addr_flags = (64, " nodad") if ipv6 else (24, "")
 lab_binaries = pathlib.Path(os.environ["WRAPLINK_LAB_BIN_DIR"]).resolve()
 database_url = os.environ["WRAPLINK_LAB_DATABASE_URL"]
 database = urllib.parse.urlsplit(database_url)
@@ -121,6 +128,8 @@ try:
     if edge_mode:
         env["WRAPLINK_PROXY_ENABLED"]="false"
         sql(f"INSERT INTO user_connection_modes(user_id,mode) VALUES ('{user}','{edge_mode}') ON CONFLICT (user_id) DO UPDATE SET mode=excluded.mode")
+    if ipv6:
+        env["WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA"]="true"
     backend_env=env.copy()
     processes.append(subprocess.Popen([str(lab_binaries / "backend"),"-config",str(root/"config.yml")],env=env,stdout=(root/"backend.log").open("w"),stderr=subprocess.STDOUT))
     wait(lambda:req("/health/live"))
@@ -138,19 +147,19 @@ try:
     route_token,sni_token=[uuid.uuid4().hex*2 for _ in range(2)]
     sql(f"""UPDATE user_subscriptions SET unlimited_bandwidth=false,data_limit_bytes={limit} WHERE id='{sub}';
       INSERT INTO network_entitlements(id,user_id,subscription_id,client_ip,status,activated_at,last_activity_at)
-      VALUES ('{entitlement}','{user}','{sub}','198.18.0.2','active',now(),now());
+      VALUES ('{entitlement}','{user}','{sub}','{client_ip}','active',now(),now());
       INSERT INTO network_agent_health(id,region,route_capacity,sni_capacity,status,last_seen_at)
       VALUES ('{route_agent}','isolated',1,0,'online',now()),('{sni_agent}','isolated',0,1,'online',now());
       INSERT INTO network_session_agent_credentials(agent_id,token_sha256,enabled) VALUES
       ('{route_agent}',decode('{hashlib.sha256(route_token.encode()).hexdigest()}','hex'),true),
       ('{sni_agent}',decode('{hashlib.sha256(sni_token.encode()).hexdigest()}','hex'),true);
       BEGIN;
-      INSERT INTO network_domain_policies(domain,mode,route) VALUES('{route_agent}.test','route','{{"protocol":"tcp_udp","destination_ip":"198.19.0.2","destination_port_start":47891,"destination_port_end":47891}}');
-      INSERT INTO network_route_agent_ips(agent_id,public_ip,last_seen_at) VALUES('{route_agent}','198.18.0.1',now());
+      INSERT INTO network_domain_policies(domain,mode,route) VALUES('{route_agent}.test','route','{{"protocol":"tcp_udp","destination_ip":"{origin_ip}","destination_port_start":47891,"destination_port_end":47891}}');
+      INSERT INTO network_route_agent_ips(agent_id,public_ip,last_seen_at) VALUES('{route_agent}','{edge_ip}',now());
       INSERT INTO network_route_assignments(domain,agent_ip_id,destination_ip,protocol,state,generation,destination_port_start,destination_port_end)
-      SELECT '{route_agent}.test',id,'198.19.0.2','tcp_udp','active',1,47891,47891 FROM network_route_agent_ips WHERE agent_id='{route_agent}';
+      SELECT '{route_agent}.test',id,'{origin_ip}','tcp_udp','active',1,47891,47891 FROM network_route_agent_ips WHERE agent_id='{route_agent}';
       INSERT INTO network_allocations(id,domain,type,state,agent_id,address,generation,destination_ip,protocol,revision,expires_at,destination_port_start,destination_port_end)
-      VALUES('{allocation}','{route_agent}.test','route','active','{route_agent}','198.18.0.1',1,'198.19.0.2','tcp_udp',0,now()+interval '10 minutes',47891,47891);
+      VALUES('{allocation}','{route_agent}.test','route','active','{route_agent}','{edge_ip}',1,'{origin_ip}','tcp_udp',0,now()+interval '10 minutes',47891,47891);
       COMMIT;""")
     def docker(*args, **kwargs):
         return subprocess.check_output(["docker",*args], text=True, **kwargs)
@@ -161,6 +170,8 @@ try:
         if fixture:
             opts += ["-v", f"{fixture}:/fixture:ro"]
         if caps: opts+=["--cap-add","NET_ADMIN","--cap-add","SYS_ADMIN","--sysctl","net.ipv4.ip_forward=1"]
+        if caps and ipv6:
+            opts += ["--sysctl","net.ipv6.conf.all.disable_ipv6=0","--sysctl","net.ipv6.conf.default.disable_ipv6=0","--sysctl","net.ipv6.conf.all.forwarding=1"]
         with tempfile.NamedTemporaryFile(mode="w") as env_file:
             for key, value in (node_env or {}).items():
                 env_file.write(f"{key}={value}\n")
@@ -172,11 +183,11 @@ try:
     start_container(proxy_origin,"11.77.42.2",["/probe","sink",":7543"])
     start_container(sni_origin,"11.77.42.5",["/probe","echo" if edge_mode else "sink",":443"])
     common={
-        "WRAPLINK_LIVE_QUOTA_MODE":edge_mode,
+        "WRAPLINK_LIVE_QUOTA_MODE":edge_mode, "WRAPLINK_LIVE_QUOTA_IPV6":str(ipv6).lower(),
         "PATH":"/fixture/bin:/usr/sbin:/usr/bin:/sbin:/bin","SSL_CERT_FILE":"/lab/cert",
         "WRAPLINK_LIVE_QUOTA_WORK":"/lab","WRAPLINK_LIVE_QUOTA_BACKEND":f"https://11.77.42.1:{gateway.server_port}",
         "WRAPLINK_LIVE_QUOTA_SUBSCRIPTION":sub,"WRAPLINK_LIVE_QUOTA_ENTITLEMENT":entitlement,
-        "WRAPLINK_LIVE_QUOTA_ALLOCATION":allocation,"WRAPLINK_LIVE_QUOTA_SNI_CLIENT":"198.18.0.2",
+        "WRAPLINK_LIVE_QUOTA_ALLOCATION":allocation,"WRAPLINK_LIVE_QUOTA_SNI_CLIENT":client_ip,
         "WRAPLINK_LIVE_QUOTA_ORIGIN":"11.77.42.5:443",
     }
     for role,container,ip,agent,agent_token in (
@@ -186,25 +197,27 @@ try:
         node_env=common | dict(WRAPLINK_LIVE_QUOTA_ROLE=role, WRAPLINK_LIVE_QUOTA_AGENT=agent, WRAPLINK_LIVE_QUOTA_TOKEN=agent_token)
         if role=="sni":
             node_env["WRAPLINK_LIVE_QUOTA_DEFER_SNI"]="true"
-        else:
+        elif not ipv6:
             node_env["WRAPLINK_LIVE_QUOTA_LEGACY_KEY"]=control
         pre=("ip netns add usage-client && ip link add sni-host type veth peer name sni-peer && "
-             "ip link set sni-peer netns usage-client && ip addr add 198.18.0.1/24 dev sni-host && "
-             "ip link set sni-host up && ip -n usage-client addr add 198.18.0.2/24 dev sni-peer && "
+             f"ip link set sni-peer netns usage-client && ip addr add {edge_ip}/{prefix_len} dev sni-host{addr_flags} && "
+             f"ip link set sni-host up && ip -n usage-client addr add {client_ip}/{prefix_len} dev sni-peer{addr_flags} && "
              "ip -n usage-client link set sni-peer up && ") if role=="sni" else ""
         start_container(container,ip,["/bin/sh","-c",pre+f"/kernel-test -test.run '^TestLiveSharedQuotaNode$' -test.v & echo $! > /lab/{role}.pid; wait $!; exec /bin/busybox sleep 120"],True,node_env)
     def ready(name):
         marker=root/(name+".ready")
         return marker.exists()
-    wait(lambda:(root/"legacy.drained").exists())
-    legacy=int(sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'"))
-    assert legacy==66,legacy
-    baseline_backend=processes.pop()
-    baseline_backend.terminate()
-    baseline_backend.wait(timeout=10)
-    backend_env["WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA"]="true"
-    processes.append(subprocess.Popen([str(lab_binaries / "backend"),"-config",str(root/"config.yml")],env=backend_env,stdout=(root/"backend-strict.log").open("w"),stderr=subprocess.STDOUT))
-    wait(lambda:req("/health/live"))
+    legacy = 0
+    if not ipv6:
+        wait(lambda:(root/"legacy.drained").exists())
+        legacy=int(sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'"))
+        assert legacy==66,legacy
+        baseline_backend=processes.pop()
+        baseline_backend.terminate()
+        baseline_backend.wait(timeout=10)
+        backend_env["WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA"]="true"
+        processes.append(subprocess.Popen([str(lab_binaries / "backend"),"-config",str(root/"config.yml")],env=backend_env,stdout=(root/"backend-strict.log").open("w"),stderr=subprocess.STDOUT))
+        wait(lambda:req("/health/live"))
     legacy_poll = urllib.request.Request(
         f"http://127.0.0.1:{backend_port}/api/v1/internal/network/allocations/poll",
         b'{"route_available":1}',
@@ -218,9 +231,9 @@ try:
     else:
         raise AssertionError("strict Backend accepted a legacy allocation poll")
     (root/"strict").touch()
-    print("Legacy route carried real UDP, flushed one 66-byte report, and dropped a follow-up probe before enabling strict Backend.")
+    if not ipv6: print("Legacy route carried real UDP, flushed one 66-byte report, and dropped a follow-up probe before enabling strict Backend.")
     wait(lambda:ready("route") and ready("sni"))
-    docker("exec","-d",route_name,"sh","-c","ip netns exec usage-origin /probe route-origin 198.19.0.2:47891 > /lab/route-origin.log 2>&1")
+    docker("exec","-d",route_name,"sh","-c",f"ip netns exec usage-origin /probe route-origin {origin_host}:47891 > /lab/route-origin.log 2>&1")
     if not edge_mode:
         second_socks,second_https,second_health=[free() for _ in range(3)]
         second_env=env | dict(EDGE_PROXY_NODE_ID=second_node, EDGE_PROXY_AUTH_TOKEN=second_secret, EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool-second"), EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{second_socks}", EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{second_https}", EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{second_health}")
@@ -276,6 +289,8 @@ try:
     except ssl.SSLWantReadError:
         (root/"client-hello").write_bytes(hello.read())
         (root/"client-hello").chmod(0o644)
+    activity_query=f"SELECT extract(epoch from last_activity_at) FROM network_entitlements WHERE id='{entitlement}'"
+    activity_before=float(sql(activity_query))
     start=threading.Barrier(3 if edge_mode else 5)
     if not edge_mode:
         u=credentials["username"].encode()
@@ -311,8 +326,8 @@ try:
             raise RuntimeError(f"{role} probe: {error.output}") from None
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures=[
-            pool.submit(direct,"tcp","198.18.0.1:47891"),pool.submit(direct,"udp","198.18.0.1:47891"),
-            pool.submit(direct,"sni","198.18.0.1:8443","/lab/client-hello","echo" if edge_mode else "sink")]
+            pool.submit(direct,"tcp",f"{edge_host}:47891"),pool.submit(direct,"udp",f"{edge_host}:47891"),
+            pool.submit(direct,"sni",f"{edge_host}:8443","/lab/client-hello","echo" if edge_mode else "sink")]
         if not edge_mode:
             futures.extend([pool.submit(tunnel,"socks"),pool.submit(tunnel,"connect")])
         for job in futures: job.result()
@@ -343,7 +358,26 @@ try:
         assert sn == (root/"client-hello").stat().st_size
         for direction in ("upload_bytes", "download_bytes"):
             assert int(sql(f"SELECT sum({direction}) FROM traffic_usage_reports WHERE subscription_id='{sub}' AND source='edge-sni'")) == sn
-        print(f"{edge_mode} passed with Proxy disabled")
+        activity_after=float(sql(activity_query))
+        assert activity_after > activity_before
+        # Simulate lost acknowledgements and retry the newest settlement first.
+        for service, agent, secret in (("sni",sni_agent,sni_token),("route",route_agent,route_token)):
+            reports=json.loads(sql(f"""SELECT json_agg(json_build_object(
+                'id', id, 'upload_bytes', upload_bytes, 'download_bytes', download_bytes)
+                ORDER BY settled_at DESC) FROM proxy_usage_reservations
+                WHERE subscription_id='{sub}' AND node_id='{service}:{agent}' AND settled_at IS NOT NULL"""))
+            assert reports
+            for report in reports:
+                replay=urllib.request.Request(
+                    f"http://127.0.0.1:{backend_port}/api/v1/internal/network/{service}-bandwidth/settle",
+                    json.dumps(report).encode(),
+                    headers={"Content-Type":"application/json","Authorization":"Bearer "+secret,
+                             "X-Network-Agent-ID":agent})
+                with urllib.request.urlopen(replay,timeout=5) as response:
+                    assert response.status == 204
+        assert int(sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'")) == actual
+        assert float(sql(activity_query)) == activity_after
+        print(f"{edge_mode} IPv{6 if ipv6 else 4} passed with Proxy disabled. Replays preserved usage and activity.")
         raise SystemExit(0)
     if compose_stage:
         compose_env["EDGE_PROXY_IMAGE"] = rollback_image
@@ -371,7 +405,7 @@ try:
         docker("exec","-e","WRAPLINK_LIVE_QUOTA_ROLE=lost-start",route_name,"/kernel-test","-test.run","^TestLiveSharedQuotaNode$","-test.v")
     except subprocess.CalledProcessError as error:
         raise RuntimeError(f"lost-counter setup: {error.output}") from None
-    docker("exec",route_name,"ip","netns","exec","usage-client","/probe","udp","198.18.0.1:47891")
+    docker("exec",route_name,"ip","netns","exec","usage-client","/probe","udp",f"{edge_host}:47891")
     docker("exec","-e","WRAPLINK_LIVE_QUOTA_ROLE=lose-counters",route_name,"/kernel-test","-test.run","^TestLiveSharedQuotaNode$","-test.v")
     held=(root/"route.held").read_text().strip()
     assert sql(f"SELECT activated::text || ':' || (settled_at IS NULL)::text || ':' || upload_bytes || ':' || download_bytes FROM proxy_usage_reservations WHERE id='{held}'")=="true:true:0:0"

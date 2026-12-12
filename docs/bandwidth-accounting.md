@@ -62,16 +62,18 @@ until audited reconciliation.
 ## Isolated regression
 
 Use the shared quota lab setup in docs/edge-proxy.md with the updated agent
-test binary. Run the three cases sequentially on an isolated test host.
+test binary. Run the five cases sequentially on an isolated test host.
 
 ```sh
 WRAPLINK_LAB_EDGE_MODE=gaming python3 scripts/shared-quota-lab/run.py
 WRAPLINK_LAB_EDGE_MODE=developer python3 scripts/shared-quota-lab/run.py
+WRAPLINK_LAB_IPV6=true WRAPLINK_LAB_EDGE_MODE=gaming python3 scripts/shared-quota-lab/run.py
+WRAPLINK_LAB_IPV6=true WRAPLINK_LAB_EDGE_MODE=developer python3 scripts/shared-quota-lab/run.py
 python3 scripts/shared-quota-lab/run.py
 ```
 
-The first two disable Proxy, use a test origin for dynamic Gaming resolution
+The first four disable Proxy, use a test origin for dynamic Gaming resolution
 or an explicit Developer mapping, echo the ClientHello and compare both
-directions to PostgreSQL. The lab injects grants and leases directly and
+directions to PostgreSQL. Replaying settlements must leave usage and activity unchanged. IPv6 tests skip the IPv4 legacy drain. The lab injects grants and leases directly and
 does not exercise production DNS. The combined run checks concurrent Proxy
 and edge consumption, restart recovery, rollback and lost counter fencing.
