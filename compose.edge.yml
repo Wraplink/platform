@@ -10,6 +10,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      WRAPLINK_CONTENT_DIR: /var/lib/content-protection
       WRAPLINK_SHARED_ALLOCATIONS_ENABLED: ${WRAPLINK_SHARED_ALLOCATIONS_ENABLED:-false}
       WRAPLINK_ROUTE_SHARED_QUOTA: ${WRAPLINK_ROUTE_SHARED_QUOTA:-false}
       DNS_CONTROL_API_URL: ${DNS_CONTROL_API_URL:?set external DNS_CONTROL_API_URL}
@@ -24,8 +25,10 @@ services:
       WRAPLINK_ALERT_INGEST_KEY: ${WRAPLINK_ALERT_INGEST_KEY:-}
       WRAPLINK_ENVIRONMENT: ${APP_ENV:-production}
     volumes:
+      - edgecontent:/var/lib/content-protection
       - ./config/edge-agent.yml:/etc/edge-agent/config.yml:ro
       - edgeusage:/var/lib/edge-agent/usage
 
 volumes:
+  edgecontent:
   edgeusage:

@@ -1,0 +1,291 @@
+package main
+
+import (
+	"bufio"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"github.com/miekg/dns"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+func must(e error) {
+	if e != nil {
+		panic(e)
+	}
+}
+
+const api = "http://127.0.0.1:7080/api/v1"
+const admin = "/admin/network/content-protection"
+
+var token string
+var client = http.Client{Timeout: 12 * time.Second}
+
+func request(method, path, body string, v any) {
+	r, e := http.NewRequest(method, api+path, strings.NewReader(body))
+	must(e)
+	r.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, e := client.Do(r)
+	must(e)
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		panic(fmt.Sprintf("%s returned %d", path, res.StatusCode))
+	}
+	must(json.NewDecoder(res.Body).Decode(v))
+}
+func login() {
+	var auth struct{ AccessToken string }
+	request("POST", "/auth/login", fmt.Sprintf(`{"email":"admin@example.invalid","password":%q}`, os.Getenv("POSTGRES_PASSWORD")), &auth)
+	token = auth.AccessToken
+	if token == "" {
+		panic("login failed")
+	}
+}
+func wait(f func() bool) {
+	for end := time.Now().Add(95 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+		if f() {
+			return
+		}
+	}
+	panic("readiness timeout")
+}
+func ready(gen int) {
+	wait(func() bool {
+		var v struct {
+			Nodes []struct {
+				Kind       string
+				Ready      bool
+				Generation int
+			}
+		}
+		request("GET", admin, "", &v)
+		seen := map[string]bool{}
+		for _, n := range v.Nodes {
+			if n.Ready && n.Generation == gen {
+				seen[n.Kind] = true
+			}
+		}
+		return seen["dns"] && seen["agent"] && seen["proxy"]
+	})
+	fmt.Println("all roles acknowledged generation", gen)
+}
+func policy(gen int, on bool) {
+	opts := `{"adult":true,"allow":["ok.blocked.test"],"deny":["deny.test"],"safe_search":true,"youtube":true}`
+	var out struct{ Generation int }
+	request("PUT", admin+"/settings", fmt.Sprintf(`{"generation":%d,"settings":{"enabled":%t,"modes":{"gaming":%s,"developer":%s,"proxy":%s}}}`, gen, on, opts, opts, opts), &out)
+	ready(out.Generation)
+}
+func query(ip, name string, t uint16, code int, target string) {
+	c := dns.Client{Timeout: 5 * time.Second, Dialer: &net.Dialer{LocalAddr: &net.UDPAddr{IP: net.ParseIP(ip)}}}
+	res, _, e := c.Exchange(new(dns.Msg).SetQuestion(dns.Fqdn(name), t), "127.0.0.1:1053")
+	must(e)
+	if res.Rcode != code || code == 0 && len(res.Answer) == 0 || target != "" && !strings.Contains(res.String(), target) {
+		panic(fmt.Sprintf("unexpected %s response %s", name, res))
+	}
+}
+func connect(name string, allowed bool) net.Conn {
+	c, e := net.DialTimeout("tcp", "127.0.0.1:8443", time.Second)
+	must(e)
+	c.SetDeadline(time.Now().Add(8 * time.Second))
+	credential := base64.StdEncoding.EncodeToString([]byte("fixture:" + os.Getenv("POSTGRES_PASSWORD")))
+	fmt.Fprintf(c, "CONNECT %s:9443 HTTP/1.1\r\nHost: %s:9443\r\nProxy-Authorization: Basic %s\r\n\r\n", name, name, credential)
+	resp, e := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: "CONNECT"})
+	must(e)
+	if allowed && resp.StatusCode != 200 || !allowed && resp.StatusCode != 403 {
+		panic(fmt.Sprintf("%s CONNECT %d", name, resp.StatusCode))
+	}
+	c.SetDeadline(time.Time{})
+	return c
+}
+func main() {
+	if os.Args[1] == "setup" {
+		wait(func() bool {
+			c, e := net.DialTimeout("tcp", "127.0.0.1:7080", time.Second)
+			if e != nil {
+				return false
+			}
+			c.Close()
+			return true
+		})
+		return
+	}
+	ln, e := net.Listen("tcp4", "0.0.0.0:9443")
+	must(e)
+	go func() {
+		for {
+			c, e := ln.Accept()
+			must(e)
+			go func() { defer c.Close(); io.Copy(c, c) }()
+		}
+	}()
+	upstream := &dns.Server{Addr: "127.0.0.1:15353", Net: "udp", Handler: dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
+		m := new(dns.Msg).SetReply(q)
+		question := q.Question[0]
+		h := dns.RR_Header{Name: question.Name, Class: 1, Rrtype: question.Qtype, Ttl: 30}
+		switch {
+		case question.Name == "alias.test.":
+			h.Rrtype = dns.TypeCNAME
+			m.Answer = []dns.RR{&dns.CNAME{Hdr: h, Target: "blocked.test."}}
+		case question.Qtype == dns.TypeA:
+			m.Answer = []dns.RR{&dns.A{Hdr: h, A: net.ParseIP("93.184.216.34")}}
+		case question.Qtype == dns.TypeAAAA:
+			m.Answer = []dns.RR{&dns.AAAA{Hdr: h, AAAA: net.ParseIP("2606:4700:4700::1111")}}
+		}
+		w.WriteMsg(m)
+	})}
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 15353})
+	must(err)
+	must(socket.SetReadBuffer(8 << 20))
+	upstream.PacketConn = socket
+	go func() { must(upstream.ActivateAndServe()) }()
+	login()
+	ready(1)
+	failures := load(false)
+	query("127.0.0.1", "blocked.test", 1, 0, "93.184.216.34")
+	c := connect("blocked.test", true)
+	policy(1, true)
+	c.SetReadDeadline(time.Now().Add(4 * time.Second))
+	if _, e := c.Read(make([]byte, 1)); e != io.EOF {
+		panic(fmt.Sprintf("tunnel revocation %v", e))
+	}
+	for _, ip := range []string{"127.0.0.1", "127.0.0.2"} {
+		for _, t := range []uint16{1, 28, 5} {
+			query(ip, "sub.blocked.test", t, 5, "")
+			query(ip, "www.google.com", t, 0, "forcesafesearch.google.com.")
+			query(ip, "images.google.com", t, 0, "forcesafesearch.google.com.")
+			query(ip, "www.bing.com", t, 0, "strict.bing.com.")
+			query(ip, "www.youtube.com", t, 0, "restrict.youtube.com.")
+		}
+	}
+	query("127.0.0.1", "ok.blocked.test", 1, 0, "93.184.216.34")
+	query("127.0.0.1", "alias.test", 1, 5, "")
+	connect("blocked.test", false).Close()
+	socks("blocked.test", false)
+	socks("ok.blocked.test", true)
+	failures += load(true)
+	connect("ok.blocked.test", true).Close()
+	connect("www.google.com", true).Close()
+	policy(2, false)
+	query("127.0.0.1", "blocked.test", 1, 0, "93.184.216.34")
+	connect("blocked.test", true).Close()
+	if failures != 0 {
+		panic(fmt.Sprintf("%d failed load requests", failures))
+	}
+	fmt.Println("PASS disabled, mapped, blocked, allowed, alias, tunnel revocation, disable")
+}
+
+func socks(host string, allowed bool) {
+	c, e := net.DialTimeout("tcp", "127.0.0.1:1080", 3*time.Second)
+	must(e)
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	send := func(req []byte, size int) byte {
+		_, e := c.Write(req)
+		must(e)
+		b := make([]byte, size)
+		_, e = io.ReadFull(c, b)
+		must(e)
+		return b[1]
+	}
+	if send([]byte{5, 1, 2}, 2) != 2 {
+		panic("SOCKS negotiation")
+	}
+	pass := os.Getenv("POSTGRES_PASSWORD")
+	auth := append([]byte{1, 7}, []byte("fixture")...)
+	auth = append(auth, byte(len(pass)))
+	auth = append(auth, pass...)
+	if send(auth, 2) != 0 {
+		panic("SOCKS authentication")
+	}
+	packet := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
+	packet = append(packet, 36, 227)
+	if (send(packet, 10) == 0) != allowed {
+		panic("SOCKS destination mismatch")
+	}
+}
+
+func load(on bool) int64 {
+	var total int64
+	if os.Getenv("LAB_LOAD") != "1" {
+		return 0
+	}
+	for _, count := range []int{1, 10, 50, 100, 500, 1000} {
+		var wg sync.WaitGroup
+		lat := make([]time.Duration, count)
+		var fails atomic.Int64
+		cpu, _ := stats()
+		start := time.Now()
+		for i := range count {
+			wg.Go(func() {
+				before := time.Now()
+				defer func() {
+					lat[i] = time.Since(before)
+					if cause := recover(); cause != nil {
+						if fails.Add(1) <= 3 {
+							fmt.Printf("failure: %v\n", cause)
+						}
+					}
+				}()
+				// One TCP DNS query plus a CONNECT per synthetic user. Distinct test
+				// clients exercise the existing per-source authentication budgets.
+				dc := dns.Client{Net: "tcp", Timeout: 12 * time.Second}
+				res, _, e := dc.Exchange(new(dns.Msg).SetQuestion("ok.blocked.test.", 1), "127.0.0.1:1053")
+				must(e)
+				if res.Rcode != 0 || len(res.Answer) == 0 {
+					panic(fmt.Sprintf("DNS rcode %d", res.Rcode))
+				}
+				d := net.Dialer{Timeout: 12 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 30, byte(i/250), byte(i%250+1))}}
+				c, e := d.Dial("tcp", "127.0.0.1:8443")
+				must(e)
+				defer c.Close()
+				c.SetDeadline(time.Now().Add(12 * time.Second))
+				credential := base64.StdEncoding.EncodeToString([]byte("fixture:" + os.Getenv("POSTGRES_PASSWORD")))
+				fmt.Fprintf(c, "CONNECT ok.blocked.test:9443 HTTP/1.1\r\nHost: ok.blocked.test:9443\r\nProxy-Authorization: Basic %s\r\n\r\n", credential)
+				resp, e := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: "CONNECT"})
+				must(e)
+				if resp.StatusCode != 200 {
+					panic(fmt.Sprintf("CONNECT %d", resp.StatusCode))
+				}
+			})
+		}
+		wg.Wait()
+		elapsed := time.Since(start)
+		slices.Sort(lat)
+		fmt.Printf("enabled=%t concurrency=%d errors=%d pairs/s=%.1f p50=%v p95=%v\n", on, count, fails.Load(), float64(int64(count)-fails.Load())/elapsed.Seconds(), lat[count/2], lat[count*95/100])
+
+		total += fails.Load()
+		after, rss := stats()
+		fmt.Printf("services cpu_ticks=%d rss_pages=%d\n", after-cpu, rss)
+	}
+	return total
+}
+func stats() (int64, int64) {
+	var cpu, rss int64
+	for _, pid := range strings.Fields(os.Getenv("SERVICE_PIDS")) {
+		b, e := os.ReadFile("/proc/" + pid + "/stat")
+		must(e)
+		fields := strings.Fields(string(b))
+		for _, i := range []int{13, 14, 23} {
+			n, e := strconv.ParseInt(fields[i], 10, 64)
+			must(e)
+			if i == 23 {
+				rss += n
+			} else {
+				cpu += n
+			}
+		}
+	}
+	return cpu, rss
+}

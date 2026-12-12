@@ -7,6 +7,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      WRAPLINK_CONTENT_DIR: /var/lib/content-protection
       WRAPLINK_SHARED_ALLOCATIONS_ENABLED: ${WRAPLINK_SHARED_ALLOCATIONS_ENABLED:-false}
       WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA: ${WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA:-false}
       WRAPLINK_ALERT_API_URL: http://backend:7080
@@ -26,6 +27,7 @@ services:
       WRAPLINK_DNS_QUERY_SPOOL_MAX_BYTES: ${WRAPLINK_DNS_QUERY_SPOOL_MAX_BYTES:-67108864}
       NETWORK_CONTROL_SYNC_KEY: ${NETWORK_CONTROL_SYNC_KEY:?set NETWORK_CONTROL_SYNC_KEY}
     volumes:
+      - dnscontent:/var/lib/content-protection
       - ./config/dns-control.yaml:/etc/dns-control/config.yaml:ro
       - dnsqueryspool:/var/lib/wraplink/dns-query-spool
     depends_on:
@@ -38,4 +40,5 @@ services:
       - "127.0.0.1:${DNS_API_PORT:-8080}:8080"
 
 volumes:
+  dnscontent:
   dnsqueryspool:

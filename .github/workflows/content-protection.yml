@@ -1,0 +1,48 @@
+name: Content protection integration
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/content-protection/**
+      - .github/workflows/content-protection.yml
+      - compose*.yml
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: platform
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/backend
+          ref: 603c3a2903d59e91fdd2d03ec29b5711e5894d53
+          path: backend
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/dns-control
+          ref: 9dfed68ceeaa53d8a87d8f66dedd7cc215644a06
+          path: dns-control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/edge-proxy
+          ref: 0a2ccf9fc685bb6143a55942802fd230f8a7d1c6
+          path: edge-proxy
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/edge-agent
+          ref: 0792026e88e5242926397e4c2003aca6c992e513
+          path: edge-agent
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - run: bash platform/scripts/content-protection/run.sh
