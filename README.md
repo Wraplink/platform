@@ -33,6 +33,20 @@ Production publishes Web, Backend and the DNS API on loopback, but DNS port 53 p
 
 For a persistent SSH SOCKS5 tunnel and separate configuration of **APT**, **Git**, **Docker image builds**, **Docker daemon pulls**, and runtime containers, see the [outbound proxy runbook](docs/proxy.md). The runbook includes the unprivileged `wraplink` systemd service, SSH host-key verification, restart diagnostics, proxy security, and rollback steps. Docker daemon pulls require a compatible HTTP CONNECT proxy/bridge; do not assume the mail image's SOCKS5 build arguments configure the daemon.
 
+#### Build and deploy through an HTTP proxy
+
+From the Platform repository, after completing the normal production configuration:
+
+```bash
+export HTTP_PROXY="http://PROXY_IP:PROXY_PORT"
+export HTTPS_PROXY="$HTTP_PROXY"
+export NO_PROXY="localhost,127.0.0.1,::1"
+
+bash scripts/deploy.sh prod
+```
+
+Replace `PROXY_IP` and `PROXY_PORT` with a trusted HTTP CONNECT proxy reachable from the Docker build environment (host loopback is not container loopback). Export these variables in the shell running the deployment; the script forwards them as build arguments, not runtime container settings. Docker daemon registry pulls require separate configuration. Omit or unset the proxy variables for direct builds.
+
 ### DNS Control deployment
 
 Run `bash scripts/deploy.sh dns` on the central host after the backend is running. It loads `compose.yml` and `compose.dns.yml` and starts only DNS Control. The existing private Docker network and `dnsqueryspool` volume are shared with the central project. Development loads the DNS file automatically through `bash scripts/deploy.sh dev`.
