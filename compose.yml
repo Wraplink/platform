@@ -29,6 +29,8 @@ services:
     networks: [private]
 
   backend:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     build:
       context: ./services/backend
       dockerfile: ../../docker/go.Dockerfile
