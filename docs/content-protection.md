@@ -24,3 +24,7 @@ Authority checks, credential/IP grants, subscription expiry, quota, CIDRs and ex
 Direct IPs lack a trustworthy domain. The numeric restriction is optional and applies to Proxy. Domain aliases, encrypted DNS, VPN and unsupported-search endpoint lists are necessarily incomplete. Encrypted ClientHello, unrelated external resolvers, application caches and off-network traffic limit attribution. This feature does not decrypt TLS, inspect individual images or posts, or guarantee filtering of traffic outside WrapLink.
 
 See [verification results](content-protection-results.md) for measurements and test limitations.
+
+## Monitoring
+
+Allow space for two 64 MiB artifact slots plus metadata per node. A manifest rename selects the committed slot. Collect the structured content protection totals through the existing service logs. Alert on repeated synchronization failures by kind and stage, a missing expected node, readiness loss, or source age approaching its configured limit. A source age of -1 indicates no verification time. For mean lookup time divide the change in lookup_ns by the change in lookups within one process lifetime. Adult and custom totals count policy evaluations including repeated checks. Blocked and restricted totals count recorded enforcement decisions. Do not use any of these as unique user counts. No external notification destination is configured automatically.

@@ -2,7 +2,7 @@
 
 Two isolated PostgreSQL 17 runs used the real Backend, DNS Control, Edge Agent and Edge Proxy binaries. All three node roles acknowledged disabled, enabled and disabled generations. Checks covered synthetic adult suffixes, exceptions, aliases, forced destinations, active CONNECT revocation and return to unfiltered behavior. The lab uses loopback upstreams and development proxy credentials. Agent enrollment in this lab is separate from packet forwarding tests. The isolated nftables mode test passed. No TLS interception was used.
 
-All four Go race suites and vet passed. PostgreSQL tests covered provider rejection, rollback and migration recovery. The separate proxy lifecycle test exercised disconnect, renewal and settlement replay with 4,634,624 bytes reconciled and zero open reservations. All 28 clock and delay combinations passed. Web type checks, production build, Node tests and 43 Chromium checks passed. Seven WebKit checks could not start because the browser download returned HTTP 403. Repository-wide lint reported 29 errors and 28 warnings outside the new component and spec.
+All four Go race suites and vet passed. PostgreSQL tests covered provider rejection, rollback and migration recovery. The separate proxy lifecycle test exercised disconnect, renewal and settlement replay with 4,634,624 bytes reconciled and zero open reservations. All 28 clock and delay combinations passed. Web type checks, production build, Node tests and 43 Chromium checks passed. Hosted CI passed Chromium and WebKit. Seven local WebKit checks could not start because the browser download returned HTTP 403. Repository-wide lint reported 29 errors and 28 warnings outside the new component and spec.
 
 ## Load observations
 
@@ -67,3 +67,5 @@ services cpu_ticks=24 rss_pages=55713
 enabled=true concurrency=1000 errors=0 pairs/s=2569.7 p50=298.930486ms p95=348.08891ms
 services cpu_ticks=51 rss_pages=58063
 ```
+
+The two measured runs preceded the final aggregate timing counters and two-slot cache. A subsequent functional service run passed all three generations. During a race rerun the DNS reporter regression test canceled a request before the client processed the response. Waiting for the delivery counter fixed the test without changing production reporting. Five consecutive race repetitions passed.
