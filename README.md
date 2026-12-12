@@ -227,9 +227,11 @@ When direct Google OAuth HTTPS access is restricted, reuse the platform outbound
 
 ```dotenv
 GOOGLE_OAUTH_PROXY_ENABLED=true
-GOOGLE_OAUTH_PROXY_URL=socks5h://proxy.example.com:1080
+GOOGLE_OAUTH_PROXY_URL=socks5h://host.docker.internal:10810
 GOOGLE_OAUTH_HTTP_TIMEOUT=30s
 ```
+
+For a host-local SOCKS5 listener, the backend Compose service maps `host.docker.internal` to Docker's host gateway. Ensure the listener and firewall permit access from the backend network without exposing the proxy publicly. Verify connectivity before enabling the proxy; the host gateway may differ from the private network gateway. For a remote proxy, override the URL.
 
 Replace the example hostname and port with the existing listener reachable from the backend container. Container loopback is not host loopback. Restrict listener access to trusted clients; do not expose an unauthenticated proxy publicly. Keep actual addresses and credentials out of Git. SOCKS5 resolves destination hostnames through the proxy. This setting affects only the Google OAuth HTTP client, not browser redirects, SMTP, builds, or customer connection modes. TLS verification remains enabled; proxy failures do not fall back to direct access.
 
