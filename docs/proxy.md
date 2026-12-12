@@ -242,7 +242,19 @@ BUILD_HTTPS_PROXY=socks5h://PROXY_LAN_IP:10810
 docker compose -f compose.yml -f compose.prod.yml build --no-cache mail
 ```
 
-Use a proxy address reachable **from the build environment**. This SOCKS5 setting has been verified for the mail Dockerfile's APT operations; do not assume every build tool supports SOCKS5. These variables currently apply **only to the mail build**, not to all services. To proxy another build, explicitly wire suitable build arguments into that service's Dockerfile/Compose configuration. Do not pass secrets through public build arguments.
+Use a proxy address reachable **from the build environment**. This SOCKS5 setting has been verified for the mail Dockerfile's APT operations; do not assume every build tool supports SOCKS5. These variables currently apply **only to the mail build**, not to all services. For general Platform builds, use the deployment script with exported standard proxy variables:
+
+```bash
+export HTTP_PROXY="http://PROXY_IP:PROXY_PORT"
+export HTTPS_PROXY="$HTTP_PROXY"
+export NO_PROXY="localhost,127.0.0.1,::1"
+
+bash scripts/deploy.sh prod
+```
+
+Replace `PROXY_IP` and `PROXY_PORT` with a trusted HTTP CONNECT proxy reachable from the Docker build environment (host loopback is not container loopback). Export these variables in the shell running the deployment; the script forwards them as build arguments, not runtime container settings. Docker daemon registry pulls require separate configuration. Omit or unset the proxy variables for direct builds.
+
+The script also accepts lowercase `http_proxy`, `https_proxy`, and `no_proxy`. Avoid committing credentials or printing proxy environment values in logs.
 
 **B. Docker Engine image pulls (daemon).** `docker pull`, base-image fetching and registry access use the Docker daemon's egress, not APT or Git settings. Do not assume `socks5h://` works as a daemon HTTP(S) proxy. For blocked registries, provision a **trusted local HTTP CONNECT forward proxy** that itself routes through SOCKS5, then configure the Docker daemon to use its HTTP URL. Example, assuming an independently installed/verified HTTP CONNECT bridge listens at `127.0.0.1:3128`:
 
