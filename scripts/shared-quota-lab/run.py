@@ -21,6 +21,9 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 
+edge_mode = os.getenv("WRAPLINK_LAB_EDGE_MODE", "")
+if edge_mode not in ("", "gaming", "developer"):
+    raise ValueError("expected gaming or developer")
 lab_binaries = pathlib.Path(os.environ["WRAPLINK_LAB_BIN_DIR"]).resolve()
 database_url = os.environ["WRAPLINK_LAB_DATABASE_URL"]
 database = urllib.parse.urlsplit(database_url)
@@ -115,10 +118,13 @@ try:
     env=os.environ | dict(APP_ENV="development",FRONTEND_URL="http://localhost:3000",DATABASE_URL=database_url,JWT_SECRET=jwt_key,SECURE_COOKIES="false",NETWORK_CONTROL_SYNC_KEY=control,NETWORK_USAGE_INGEST_KEY=control,WRAPLINK_PROXY_ENABLED="true",WRAPLINK_NETWORK_SESSIONS_ENABLED="true",WRAPLINK_PROXY_NODE_TOKENS=json.dumps({node:node_secret,second_node:second_secret}))
     env["WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA"]="false"
     env["WRAPLINK_SHARED_ALLOCATIONS_ENABLED"]="true"
+    if edge_mode:
+        env["WRAPLINK_PROXY_ENABLED"]="false"
+        sql(f"INSERT INTO user_connection_modes(user_id,mode) VALUES ('{user}','{edge_mode}') ON CONFLICT (user_id) DO UPDATE SET mode=excluded.mode")
     backend_env=env.copy()
     processes.append(subprocess.Popen([str(lab_binaries / "backend"),"-config",str(root/"config.yml")],env=env,stdout=(root/"backend.log").open("w"),stderr=subprocess.STDOUT))
     wait(lambda:req("/health/live"))
-    credentials=req("/api/v1/me/proxy/credentials",token(user,user_sid),{})
+    credentials=None if edge_mode else req("/api/v1/me/proxy/credentials",token(user,user_sid),{})
     env=os.environ | dict(NO_PROXY="127.0.0.1,11.77.42.1",no_proxy="127.0.0.1,11.77.42.1",EDGE_PROXY_NODE_ID=node,EDGE_PROXY_REGION="isolated",EDGE_PROXY_AUTH_TOKEN=node_secret,EDGE_PROXY_NETWORK_CONTROL_KEY=control,EDGE_PROXY_BACKEND_URL=f"https://11.77.42.1:{gateway.server_port}",EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool"),EDGE_PROXY_DNS_ADDRESS=f"127.0.0.1:{dns.server_address[1]}",EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{socks_port}",EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{https_port}",EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{health_port}",SSL_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_KEY_FILE=str(root/"key"))
     plain_socks5 = os.getenv("WRAPLINK_LAB_PLAIN_SOCKS5") == "true"
     if plain_socks5:
@@ -164,8 +170,9 @@ try:
     prefix="wraplink-combined-"+uuid.uuid4().hex[:5]
     proxy_origin,sni_origin,route_name,sni_name=[prefix+"-"+x for x in ("origin-proxy","origin-sni","route","sni")]
     start_container(proxy_origin,"11.77.42.2",["/probe","sink",":7543"])
-    start_container(sni_origin,"11.77.42.5",["/probe","sink",":443"])
+    start_container(sni_origin,"11.77.42.5",["/probe","echo" if edge_mode else "sink",":443"])
     common={
+        "WRAPLINK_LIVE_QUOTA_MODE":edge_mode,
         "PATH":"/fixture/bin:/usr/sbin:/usr/bin:/sbin:/bin","SSL_CERT_FILE":"/lab/cert",
         "WRAPLINK_LIVE_QUOTA_WORK":"/lab","WRAPLINK_LIVE_QUOTA_BACKEND":f"https://11.77.42.1:{gateway.server_port}",
         "WRAPLINK_LIVE_QUOTA_SUBSCRIPTION":sub,"WRAPLINK_LIVE_QUOTA_ENTITLEMENT":entitlement,
@@ -214,53 +221,54 @@ try:
     print("Legacy route carried real UDP, flushed one 66-byte report, and dropped a follow-up probe before enabling strict Backend.")
     wait(lambda:ready("route") and ready("sni"))
     docker("exec","-d",route_name,"sh","-c","ip netns exec usage-origin /probe route-origin 198.19.0.2:47891 > /lab/route-origin.log 2>&1")
-    second_socks,second_https,second_health=[free() for _ in range(3)]
-    second_env=env | dict(EDGE_PROXY_NODE_ID=second_node, EDGE_PROXY_AUTH_TOKEN=second_secret, EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool-second"), EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{second_socks}", EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{second_https}", EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{second_health}")
-    second_env.pop("EDGE_PROXY_SOCKS5_ENABLED", None)
-    second_env.pop("EDGE_PROXY_SOCKS5_PORT", None)
+    if not edge_mode:
+        second_socks,second_https,second_health=[free() for _ in range(3)]
+        second_env=env | dict(EDGE_PROXY_NODE_ID=second_node, EDGE_PROXY_AUTH_TOKEN=second_secret, EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool-second"), EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{second_socks}", EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{second_https}", EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{second_health}")
+        second_env.pop("EDGE_PROXY_SOCKS5_ENABLED", None)
+        second_env.pop("EDGE_PROXY_SOCKS5_PORT", None)
 
-    current_image = os.getenv("WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE")
-    rollback_image = os.getenv("WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE")
-    if bool(current_image) != bool(rollback_image):
-        raise ValueError("the Compose stage requires both image references")
-    processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy")], env=env, stdout=(root/"edge-socks.log").open("w"), stderr=subprocess.STDOUT))
-    if current_image:
-        tls_dir = root / "compose-tls"
-        tls_dir.mkdir()
-        tls_dir.chmod(0o755)
-        for original, filename in (("cert", "fullchain.pem"), ("key", "privkey.pem")):
-            path = tls_dir / filename
-            path.write_bytes((root / original).read_bytes())
-            path.chmod(0o644)
-        proxy_env_path = root / "compose-proxy.env"
-        with os.fdopen(os.open(proxy_env_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as env_file:
-            env_file.writelines(f"{key}={value}\n" for key, value in second_env.items() if key.startswith("EDGE_PROXY_"))
-        override = root / "compose.override.yml"
-        override.write_text(f"""services:
-  edge-proxy:
-    network_mode: host
-    ports: !reset []
-    environment:
-      EDGE_PROXY_SOCKS_LISTEN: 127.0.0.1:{second_socks}
-      EDGE_PROXY_HTTP_LISTEN: 127.0.0.1:{second_https}
-      EDGE_PROXY_HEALTH_LISTEN: 127.0.0.1:{second_health}
-      SSL_CERT_FILE: /run/proxy-tls/fullchain.pem
-      NO_PROXY: 11.77.42.1,127.0.0.1
-      no_proxy: 11.77.42.1,127.0.0.1
-""")
-        compose_stage = [
-            "docker", "compose", "-p", prefix, "-f",
-            str(pathlib.Path(__file__).resolve().parents[2] / "compose.proxy.yml"), "-f", str(override),
-        ]
-        compose_env = os.environ | dict(
-            EDGE_PROXY_IMAGE=current_image, EDGE_PROXY_ENV_FILE=str(proxy_env_path),
-            EDGE_PROXY_TLS_DIR=str(tls_dir),
-        )
-        subprocess.run(compose_stage+["up","-d","--no-build"], env=compose_env, check=True)
-    else:
-        processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy")], env=second_env, stdout=(root/"edge-http.log").open("w"), stderr=subprocess.STDOUT))
-    for port in (health_port, second_health):
-        wait(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/health/ready",timeout=1).status==204)
+        current_image = os.getenv("WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE")
+        rollback_image = os.getenv("WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE")
+        if bool(current_image) != bool(rollback_image):
+            raise ValueError("the Compose stage requires both image references")
+        processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy")], env=env, stdout=(root/"edge-socks.log").open("w"), stderr=subprocess.STDOUT))
+        if current_image:
+            tls_dir = root / "compose-tls"
+            tls_dir.mkdir()
+            tls_dir.chmod(0o755)
+            for original, filename in (("cert", "fullchain.pem"), ("key", "privkey.pem")):
+                path = tls_dir / filename
+                path.write_bytes((root / original).read_bytes())
+                path.chmod(0o644)
+            proxy_env_path = root / "compose-proxy.env"
+            with os.fdopen(os.open(proxy_env_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as env_file:
+                env_file.writelines(f"{key}={value}\n" for key, value in second_env.items() if key.startswith("EDGE_PROXY_"))
+            override = root / "compose.override.yml"
+            override.write_text(f"""services:
+      edge-proxy:
+        network_mode: host
+        ports: !reset []
+        environment:
+          EDGE_PROXY_SOCKS_LISTEN: 127.0.0.1:{second_socks}
+          EDGE_PROXY_HTTP_LISTEN: 127.0.0.1:{second_https}
+          EDGE_PROXY_HEALTH_LISTEN: 127.0.0.1:{second_health}
+          SSL_CERT_FILE: /run/proxy-tls/fullchain.pem
+          NO_PROXY: 11.77.42.1,127.0.0.1
+          no_proxy: 11.77.42.1,127.0.0.1
+    """)
+            compose_stage = [
+                "docker", "compose", "-p", prefix, "-f",
+                str(pathlib.Path(__file__).resolve().parents[2] / "compose.proxy.yml"), "-f", str(override),
+            ]
+            compose_env = os.environ | dict(
+                EDGE_PROXY_IMAGE=current_image, EDGE_PROXY_ENV_FILE=str(proxy_env_path),
+                EDGE_PROXY_TLS_DIR=str(tls_dir),
+            )
+            subprocess.run(compose_stage+["up","-d","--no-build"], env=compose_env, check=True)
+        else:
+            processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy")], env=second_env, stdout=(root/"edge-http.log").open("w"), stderr=subprocess.STDOUT))
+        for port in (health_port, second_health):
+            wait(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/health/ready",timeout=1).status==204)
     hello=ssl.MemoryBIO()
     tls_probe=ssl.create_default_context().wrap_bio(ssl.MemoryBIO(),hello,server_hostname="echo.test")
     try:
@@ -268,10 +276,11 @@ try:
     except ssl.SSLWantReadError:
         (root/"client-hello").write_bytes(hello.read())
         (root/"client-hello").chmod(0o644)
-    start=threading.Barrier(5)
-    u=credentials["username"].encode()
-    p=credentials["password"].encode()
-    basic=base64.b64encode(u+b":"+p).decode()
+    start=threading.Barrier(3 if edge_mode else 5)
+    if not edge_mode:
+        u=credentials["username"].encode()
+        p=credentials["password"].encode()
+        basic=base64.b64encode(u+b":"+p).decode()
     def tunnel(protocol):
         plaintext = protocol == "socks" and plain_socks5
         port = int(env["EDGE_PROXY_SOCKS5_PORT"]) if plaintext else socks_port if protocol == "socks" else second_https
@@ -301,9 +310,11 @@ try:
         except subprocess.CalledProcessError as error:
             raise RuntimeError(f"{role} probe: {error.output}") from None
     with ThreadPoolExecutor(max_workers=5) as pool:
-        futures=[pool.submit(tunnel,"socks"),pool.submit(tunnel,"connect"),
+        futures=[
             pool.submit(direct,"tcp","198.18.0.1:47891"),pool.submit(direct,"udp","198.18.0.1:47891"),
-            pool.submit(direct,"sni","198.18.0.1:8443","/lab/client-hello")]
+            pool.submit(direct,"sni","198.18.0.1:8443","/lab/client-hello","echo" if edge_mode else "sink")]
+        if not edge_mode:
+            futures.extend([pool.submit(tunnel,"socks"),pool.submit(tunnel,"connect")])
         for job in futures: job.result()
     for container,role,recovery in ((route_name,"route","recover"),(sni_name,"sni","recover-sni")):
         pid=(root/(role+".pid")).read_text().strip()
@@ -314,19 +325,26 @@ try:
     received=lambda log,tag: sum(int(line.split("=")[-1]) for line in log.splitlines() if line.startswith(tag+"="))
     proxy_log = docker("logs", proxy_origin)
     proxy_flows = [int(line.split("=")[-1]) for line in proxy_log.splitlines() if line.startswith("tcp_received=")]
-    assert len(proxy_flows) == 2 and min(proxy_flows) > 0, proxy_flows
+    assert (not proxy_flows if edge_mode else len(proxy_flows) == 2 and min(proxy_flows) > 0), proxy_flows
     px = sum(proxy_flows)
     sn=received(docker("logs",sni_origin),"tcp_received")
     route_log=(root/"route-origin.log").read_text()
     tcp=received(route_log,"tcp_received")
     udp=received(route_log,"udp_received")
     rt=int((root/"route.bytes").read_text())
-    actual=px+sn+rt+legacy
+    reply=sn if edge_mode else 0
+    actual=px+sn+reply+rt+legacy
     settled=int(sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'"))
-    print(f"Proxy origin={px}, SNI origin={sn}, routed L3={rt} (TCP payload={tcp}, UDP payload={udp}), legacy={legacy}, independent sum={actual}, settled={settled}, allowance={limit}")
-    assert min(px,sn,tcp,udp)>0
+    print(f"Proxy origin={px}, SNI origin={sn}, echo={reply}, routed L3={rt} (TCP payload={tcp}, UDP payload={udp}), legacy={legacy}, independent sum={actual}, settled={settled}, allowance={limit}")
+    assert min(sn,tcp,udp)>0
     assert actual == settled <= limit
     print("SIGKILL and restart recovered Full Route TCP/UDP counters and completed SNI journals without changing independently measured usage.")
+    if edge_mode:
+        assert sn == (root/"client-hello").stat().st_size
+        for direction in ("upload_bytes", "download_bytes"):
+            assert int(sql(f"SELECT sum({direction}) FROM traffic_usage_reports WHERE subscription_id='{sub}' AND source='edge-sni'")) == sn
+        print(f"{edge_mode} passed with Proxy disabled")
+        raise SystemExit(0)
     if compose_stage:
         compose_env["EDGE_PROXY_IMAGE"] = rollback_image
         subprocess.run(compose_stage + ["up", "-d", "--no-build"], env=compose_env, check=True)

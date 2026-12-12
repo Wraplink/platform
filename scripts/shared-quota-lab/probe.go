@@ -11,7 +11,7 @@ import (
 
 func main() {
 	switch os.Args[1] {
-	case "sink":
+	case "sink", "echo":
 		serveTCP()
 	case "route-origin":
 		go serveTCP()
@@ -44,8 +44,17 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
-			_, _ = conn.Write(body)
-			_, _ = io.Copy(io.Discard, conn)
+			if _, err := conn.Write(body); err != nil {
+				panic(err)
+			}
+			if len(os.Args) > 4 && os.Args[4] == "echo" {
+				reply := make([]byte, len(body))
+				if _, err := io.ReadFull(conn, reply); err != nil || !bytes.Equal(body, reply) {
+					panic("SNI echo mismatch")
+				}
+			} else {
+				_, _ = io.Copy(io.Discard, conn)
+			}
 		} else {
 			block, times := bytes.Repeat([]byte("x"), 8192), 1024
 			if network == "udp4" {
@@ -88,7 +97,11 @@ func serveTCP() {
 					}
 				}
 			} else {
-				n, _ := io.Copy(io.Discard, conn)
+				var dst io.Writer = io.Discard
+				if os.Args[1] == "echo" {
+					dst = conn
+				}
+				n, _ := io.Copy(dst, conn)
 				fmt.Printf("tcp_received=%d\n", n)
 			}
 		}()
