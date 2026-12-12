@@ -22,6 +22,22 @@ GOFLAGS=-race TEST_PARTIAL_DNS=1 TEST_EDGE_SKEW_MS=100 bash scripts/proxy-lifecy
 
 The test substitutes the TCP peer address at Accept and routes six hostnames to local echo. TEST_PARTIAL_DNS=1 sends real edge resolver queries to a local UDP DNS fixture returning an A address and AAAA SERVFAIL. The socket always goes to echo. On backend f3d686e and edge 1c1ce00, the DNS fault alone yielded HTTP 502 and the clock fault alone yielded 503 on the first CONNECT. Both together passed with the candidate changes. TLS protects the real Backend handlers. The two users use separate nodes and plans in successive runs. Each burst starts with a fresh limiter. A barrier holds connections open until SQL verifies the online count. Each plan passed 1, 5, 10, 15, 20, 50 and 100 requests, with 372736 bytes in all three accounting totals. With delayed reporting, accelerated ticket renewal, rollover, owner disconnect and spool replay, each plan reached 4634624 bytes. Nineteen empty tunnels and one injected report outage settled unused. Three injected settlement failures exhausted close retries. The first recovery replay applied the pending record. A second replay left totals unchanged. These checks cover isolated failure scenarios. They do not measure sustained capacity through deployed ingress.
 
+## Clock offset and reporting latency
+
+Run `TEST_CLOCK_MATRIX=1 bash scripts/proxy-lifecycle/run.sh` with the same disposable database and sibling checkouts. Each cell starts one IP-authorized CONNECT on the unlimited plan. Only the edge-generated ConnectedAt field shifts. The lab adds a delay before the real report handler runs. An old checkout should fail the regression. The runner continues across cells and exits nonzero if any failed.
+
+| Edge time minus backend time | 0 ms added | 60 ms | 95 ms | 125 ms |
+| --- | --- | --- | --- | --- |
+| −100, −84.655, −80 or 0 ms | 200 | 200 | 200 | 200 |
+| +80 or +84.655 ms | 503 | 503 | 200 | 200 |
+| +100 ms | 503 | 503 | 503 | 200 |
+
+These are single observations on backend f3d686e and edge 1c1ce00. Scheduling and transport add time beyond the injected delay. All seven failures had session HTTP 409, zero usage and zero open reservations. The candidate passed all 28 cases with 1024 bytes each way. A delay is a diagnostic control only. Do not delay production requests to compensate for clock differences.
+
+Window.Start stamps the session after receiving the reservation. The original handler rejected ConnectedAt later than backend time at validation. A lead larger than elapsed time from stamping to validation can therefore reject a faster report and accept a slower one. Time spent authorizing, dialing and reserving precedes the stamp. Neither the reservation creation timestamp nor an authorization issuance timestamp is compared to ConnectedAt. PostgreSQL separately enforces activity ordering against its own clock. Repeat reports require exactly the original connection time. Expiry checks still use real deadlines and remain independent of this timestamp tolerance.
+
+An NTP offset estimates a host's difference from a reference. It does not measure the relative proxy/backend offset or the one-way report delay. Collect synchronized samples from both hosts and check the database clock. Historical confirmation requires incident-time report responses and clock evidence. A subsequent NTP correction cannot establish the historical cause. The last report timestamp may describe a later update or closure.
+
 ## Read-only production checks
 
 Run on the Canadian proxy and backend hosts. Compare NTP offsets, including archived offsets at the incident time if available.

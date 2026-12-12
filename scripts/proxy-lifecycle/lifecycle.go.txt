@@ -116,7 +116,13 @@ func TestConnectLifecycle(t *testing.T) {
 			h.SettleUsage(w, r)
 		})
 		var delay, reject atomic.Bool
-		var skew time.Duration
+		var skew, reportDelay time.Duration
+		probe := os.Getenv("TEST_CLOCK_MATRIX") == "1"
+		if probe {
+			reportDelay, err = time.ParseDuration(os.Getenv("TEST_REPORT_DELAY_MS") + "ms")
+			check(err)
+			t.Logf("edge offset=%s ms, injected delay=%v", os.Getenv("TEST_EDGE_SKEW_MS"), reportDelay)
+		}
 		if v := os.Getenv("TEST_EDGE_SKEW_MS"); v != "" {
 			skew, err = time.ParseDuration(v + "ms")
 			check(err)
@@ -143,6 +149,14 @@ func TestConnectLifecycle(t *testing.T) {
 				b, _ := json.Marshal(body)
 				r.Body = io.NopCloser(bytes.NewReader(b))
 				r.ContentLength = int64(len(b))
+			}
+			if probe {
+				time.Sleep(reportDelay)
+				response := httptest.NewRecorder()
+				h.ReportSession(response, r)
+				t.Logf("session report HTTP %d", response.Code)
+				w.WriteHeader(response.Code)
+				return
 			}
 			h.ReportSession(w, r)
 		})
@@ -281,6 +295,9 @@ func TestConnectLifecycle(t *testing.T) {
 			t.Logf("unlimited=%v n=%d statuses=%v used=%d settled=%d ledger=%d expected=%d open=%d online=%d", unlimited, n, counts, used, settled, ledger, total, open, online)
 			if counts[200] != n || used != total || settled != total || ledger != total || open+online != 0 {
 				t.Fatal("lifecycle mismatch")
+			}
+			if probe {
+				return
 			}
 		}
 
