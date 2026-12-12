@@ -267,3 +267,5 @@ Apply Backend migrations through at least 129. Manage Proxy destination CIDRs un
 The plaintext SOCKS5 listener defaults to IP authorization. Plaintext passwords require explicit `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED=true`. TLS SOCKS5 credentials continue to work. UDP is disabled by default. When enabled, clients must declare a stable public UDP source port and send datagrams from the TCP peer IP and that port. Clients that send wildcard source ports cannot use this mode. Standard SOCKS5 UDP carries no packet authentication.
 
 Deployment rejects configured HTTP, SOCKS5 and UDP enablement values other than `true` and `false`. An omitted value inherits the existing container setting. Once a healthy policy refresh completes, active destinations are rechecked within one second. If all policy refreshes fail, the last snapshot expires after five minutes and affected connections close within a further second.
+
+See the [CONNECT diagnostics and Canadian rollout guide](proxy-connect.md) for reproduction, verification and rollback.

@@ -17,6 +17,8 @@ on:
       - compose.edge.yml
       - docs/edge-proxy.md
       - scripts/shared-quota-lab/**
+      - scripts/proxy-lifecycle/**
+      - docs/proxy-connect.md
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
   pull_request:
@@ -36,6 +38,8 @@ on:
       - compose.edge.yml
       - docs/edge-proxy.md
       - scripts/shared-quota-lab/**
+      - scripts/proxy-lifecycle/**
+      - docs/proxy-connect.md
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
 permissions:
@@ -48,6 +52,7 @@ jobs:
       - name: Check lab runner syntax
         run: |
           bash -n scripts/shared-quota-lab/build.sh
+          bash -n scripts/proxy-lifecycle/run.sh
           bash -n scripts/deploy.sh
           bash scripts/test-proxy-deploy-overlays.sh
           bash -n scripts/install-proxy-certbot-hook.sh
@@ -77,3 +82,39 @@ jobs:
         run: |
           touch .env
           test "$(docker compose -f compose.edge.yml config --format json | jq -r '.services["edge-agent"].environment.WRAPLINK_SNI_SHARED_QUOTA')" = true
+
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: platform
+          persist-credentials: false
+      # Keep the reviewed service revisions paired with this lab.
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/backend
+          ref: 4502742a08b2b4d839ecaeb8cf4af50220bcbf3d
+          path: backend
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/edge-proxy
+          ref: 972cd568d680a26d5a7d79c2399c5f3810cc6ade
+          path: edge-proxy
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Verify CONNECT, payload, disconnect and durable settlement on PostgreSQL 17
+        run: |
+          ulimit -n 4096
+          bash platform/scripts/proxy-lifecycle/run.sh
+          TEST_PARTIAL_DNS=1 TEST_EDGE_SKEW_MS=84.655 GOFLAGS=-race bash platform/scripts/proxy-lifecycle/run.sh
+          TEST_EDGE_SKEW_MS=-84.655 bash platform/scripts/proxy-lifecycle/run.sh
+      - name: Verify all 28 offset and reporting delay combinations
+        run: TEST_CLOCK_MATRIX=1 bash platform/scripts/proxy-lifecycle/run.sh

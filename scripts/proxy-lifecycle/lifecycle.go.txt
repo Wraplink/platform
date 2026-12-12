@@ -1,0 +1,415 @@
+package proxycredentials
+
+import (
+	"backend/internal/networkentitlement"
+	"backend/internal/networksessions"
+	"backend/internal/requestcontext"
+	"backend/internal/security"
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	edge "github.com/Wraplink/edge-proxy"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/miekg/dns"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type testPeer struct {
+	net.Conn
+	ip net.Addr
+}
+
+func (p testPeer) RemoteAddr() net.Addr { return p.ip }
+
+type testListener struct {
+	net.Listener
+	ip net.Addr
+}
+
+func (l testListener) Accept() (net.Conn, error) {
+	c, e := l.Listener.Accept()
+	if e != nil {
+		return nil, e
+	}
+	return testPeer{c, l.ip}, nil
+}
+func TestConnectLifecycle(t *testing.T) {
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	port, err := strconv.ParseUint(os.Getenv("PROXY_LAB_PORT"), 10, 16)
+	check(err)
+	password := os.Getenv("PROXY_LAB_PASSWORD")
+	if port == 0 || len(password) != 48 || strings.Trim(password, "0123456789abcdef") != "" {
+		t.Fatal("missing disposable database configuration")
+	}
+	db, err := pgxpool.New(ctx, fmt.Sprintf("postgres://proxy_lab:%s@127.0.0.1:%d/proxy_lifecycle_test?sslmode=disable", password, port))
+	check(err)
+	defer db.Close()
+	// Exercise the real edge DNS client before routing to the test echo socket.
+	// The local origin consistently returns a valid A and transient AAAA failure.
+	packet, err := net.ListenPacket("udp", "127.0.0.1:0")
+	check(err)
+	origin := dns.Server{PacketConn: packet, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
+		reply := new(dns.Msg).SetReply(q)
+		if q.Question[0].Qtype == dns.TypeA {
+			reply.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 30}, A: net.IPv4(8, 8, 8, 8)}}
+		} else {
+			reply.Rcode = dns.RcodeServerFailure
+		}
+		_ = w.WriteMsg(reply)
+	})}
+	go func() { _ = origin.ActivateAndServe() }()
+	defer origin.Shutdown()
+	resolver := edge.DNS{Address: packet.LocalAddr().String()}
+	store := Store{DB: db}
+	repo := networkentitlement.NewRepository(db)
+	for i, unlimited := range []bool{true, false} {
+		ip := net.ParseIP([]string{"11.22.33.44", "11.22.33.45"}[i])
+		node := "proxy-" + uuid.NewString()
+		token := strings.Repeat("x", 32)
+		user, plan, sub := uuid.New(), uuid.New(), uuid.New()
+		exec := func(sql string, args ...any) { _, e := db.Exec(ctx, sql, args...); check(e) }
+		check(store.RegisterNode(ctx, node, "test", 200, 8080))
+		defer db.Exec(context.Background(), "delete from network_agent_health where id=$1", node)
+		defer db.Exec(context.Background(), "delete from plans where id=$1", plan)
+		defer db.Exec(context.Background(), "delete from users where id=$1", user)
+		defer db.Exec(context.Background(), "delete from network_sessions where agent_id=$1", node)
+		defer db.Exec(context.Background(), "delete from network_disconnect_commands where agent_id=$1", node)
+		exec("insert into users(id,email,full_name,account_status,email_verified) values($1,$2,'test','active',true)", user, user.String()+"@example.invalid")
+		limit := 1 << 30
+		if unlimited {
+			limit = 0
+		}
+		exec("insert into plans(id,code,name,price_minor,currency,duration_days,data_limit_bytes,unlimited_bandwidth) values($1,$2,'test',0,'USD',1,$3,$4)", plan, plan.String(), limit, unlimited)
+		exec("insert into user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes,unlimited_bandwidth,status,starts_at,expires_at) values($1,$2,$3,$4,'test',0,'USD',1,$5,$6,'active',now(),now()+interval '1 day')", sub, user, plan, plan.String(), limit, unlimited)
+		check(repo.SetMode(ctx, user, networkentitlement.ConnectionModeProxy))
+		_, err = repo.Activate(ctx, user, ip, uuid.Nil)
+		check(err)
+		h := Handler{Store: store, NodeTokens: map[string]string{node: token}}
+		mux := http.NewServeMux()
+		const base = "/api/v1/internal/network/proxy/"
+		mux.Handle(base+"authenticate", security.NewRateLimiter(600, time.Minute).Middleware(func(*http.Request) string { return "proxy-auth" })(http.HandlerFunc(h.Authenticate)))
+		mux.HandleFunc(base+"renew", h.Renew)
+		mux.HandleFunc(base+"usage/reserve", h.ReserveUsage)
+		mux.HandleFunc(base+"usage/activate", h.ActivateUsage)
+		mux.HandleFunc(base+"sessions/commands", h.Commands)
+		mux.HandleFunc(base+"sessions/ack", h.Acknowledge)
+		var failures atomic.Int32
+		mux.HandleFunc(base+"usage/settle", func(w http.ResponseWriter, r *http.Request) {
+			if failures.Load() > 0 {
+				failures.Add(-1)
+				w.WriteHeader(503)
+				return
+			}
+			h.SettleUsage(w, r)
+		})
+		var delay, reject atomic.Bool
+		var skew, reportDelay time.Duration
+		probe := os.Getenv("TEST_CLOCK_MATRIX") == "1"
+		if probe {
+			reportDelay, err = time.ParseDuration(os.Getenv("TEST_REPORT_DELAY_MS") + "ms")
+			check(err)
+			t.Logf("edge offset=%s ms, injected delay=%v", os.Getenv("TEST_EDGE_SKEW_MS"), reportDelay)
+		}
+		if v := os.Getenv("TEST_EDGE_SKEW_MS"); v != "" {
+			skew, err = time.ParseDuration(v + "ms")
+			check(err)
+		}
+		mux.HandleFunc(base+"sessions/report", func(w http.ResponseWriter, r *http.Request) {
+			if reject.Swap(false) {
+				w.WriteHeader(503)
+				return
+			}
+			if delay.Load() {
+				time.Sleep(150 * time.Millisecond)
+			}
+			if skew != 0 {
+				var body struct {
+					Node   string        `json:"node_id"`
+					Report SessionReport `json:"report"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				body.Report.ConnectedAt = body.Report.ConnectedAt.Add(skew)
+				b, _ := json.Marshal(body)
+				r.Body = io.NopCloser(bytes.NewReader(b))
+				r.ContentLength = int64(len(b))
+			}
+			if probe {
+				time.Sleep(reportDelay)
+				response := httptest.NewRecorder()
+				h.ReportSession(response, r)
+				t.Logf("session report HTTP %d", response.Code)
+				w.WriteHeader(response.Code)
+				return
+			}
+			h.ReportSession(w, r)
+		})
+		api := httptest.NewTLSServer(mux)
+		defer api.Close()
+		old := http.DefaultTransport
+		http.DefaultTransport = api.Client().Transport
+		defer func() { http.DefaultTransport = old }()
+		a := edge.Backend{URL: api.URL + base + "authenticate", NodeID: node, Token: token}
+		c := edge.Client{BaseURL: api.URL, NodeID: node, Token: token, Registry: &edge.Registry{}, Spool: &edge.Spool{Dir: t.TempDir()}}
+		up, err := net.Listen("tcp", "127.0.0.1:0")
+		check(err)
+		defer up.Close()
+		go func() {
+			for {
+				conn, e := up.Accept()
+				if e != nil {
+					return
+				}
+				go func() { defer conn.Close(); io.Copy(conn, conn) }()
+			}
+		}()
+		var total int
+		var rotations atomic.Int32
+		newProxy := func(fast bool) *httptest.Server {
+			server := edge.Server{Plaintext: true, AllowRequest: edge.Limiter().Allow, AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, Context: ctx, HandshakeTimeout: 10 * time.Second, Dial: func(ctx context.Context, target string) (net.Conn, error) {
+				if os.Getenv("TEST_PARTIAL_DNS") == "1" {
+					host, _, err := net.SplitHostPort(target)
+					if err != nil {
+						return nil, err
+					}
+					ips, err := resolver.Lookup(ctx, host, func(string) bool { return false })
+					if err != nil {
+						return nil, err
+					}
+					if len(ips) != 1 || ips[0].String() != "8.8.8.8" {
+						return nil, fmt.Errorf("unexpected DNS answer")
+					}
+				}
+				return (&net.Dialer{}).DialContext(ctx, "tcp", up.Addr().String())
+			}}
+			if fast {
+				// Shorten only the local renewal timer. Backend still validates and rotates the actual ticket.
+				server.AuthorizeIP = func(ctx context.Context, peer net.Addr) (edge.Grant, error) {
+					g, e := a.ValidateIP(ctx, peer)
+					g.ExpiresAt = time.Now().Add(2 * time.Second)
+					return g, e
+				}
+				server.Renew = func(ctx context.Context, id, secret string) (edge.Grant, error) {
+					g, e := a.Renew(ctx, id, secret)
+					if e == nil {
+						rotations.Add(1)
+					}
+					return g, e
+				}
+			}
+			proxy := httptest.NewUnstartedServer(server)
+			proxy.Listener = testListener{proxy.Listener, &net.TCPAddr{IP: ip, Port: 12345}}
+			proxy.Start()
+			return proxy
+		}
+		for _, n := range []int{1, 5, 10, 15, 20, 50, 100} {
+			proxy := newProxy(false)
+			var wg, ready, established sync.WaitGroup
+			established.Add(n)
+			release := make(chan struct{})
+			ready.Add(n)
+			statuses := make(chan int, n)
+			start := make(chan struct{})
+			for j := range n {
+				wg.Go(func() {
+					conn, e := net.Dial("tcp", proxy.Listener.Addr().String())
+					ready.Done()
+					var done sync.Once
+					defer done.Do(established.Done)
+					if e != nil {
+						t.Error(e)
+						return
+					}
+					defer conn.Close()
+					conn.SetDeadline(time.Now().Add(20 * time.Second))
+					<-start
+					targets := []string{"ps5.np.playstation.net:443", "home.rnps.dl.playstation.net:443", "image.api.np.km.playstation.net:443", "fuk01.ps5.update.playstation.net:443", "envelope2.np.dl.playstation.net:443", "control-center.rnps.dl.playstation.net:443"}
+					target := targets[0]
+					if n == 100 || n == 15 {
+						target = targets[j%len(targets)]
+					}
+					fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+					reader := bufio.NewReader(conn)
+					resp, e := http.ReadResponse(reader, &http.Request{Method: "CONNECT"})
+					if e != nil {
+						t.Error(e)
+						return
+					}
+					statuses <- resp.StatusCode
+					done.Do(established.Done)
+					<-release
+					if resp.StatusCode != 200 || j%10 == 9 {
+						return
+					}
+					data := bytes.Repeat([]byte{byte(j)}, 1024)
+					if _, e = conn.Write(data); e != nil {
+						t.Error(e)
+						return
+					}
+					got := make([]byte, len(data))
+					if _, e = io.ReadFull(reader, got); e != nil || !bytes.Equal(got, data) {
+						t.Errorf("echo: %v", e)
+					}
+				})
+			}
+			ready.Wait()
+			close(start)
+			established.Wait()
+			var peak int
+			e := db.QueryRow(ctx, "select count(*) from network_sessions where agent_id=$1 and state='online'", node).Scan(&peak)
+			close(release)
+			if e != nil || peak != n {
+				t.Errorf("peak=%d want %d err=%v", peak, n, e)
+			}
+			wg.Wait()
+			close(statuses)
+			proxy.Close()
+			counts := map[int]int{}
+			for code := range statuses {
+				counts[code]++
+			}
+			total += (n - n/10) * 2048
+			var used, open, settled, ledger, online int
+			for end := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				check(db.QueryRow(ctx, `select used_bytes,(select count(*) from proxy_usage_reservations where subscription_id=$1 and settled_at is null),(select coalesce(sum(upload_bytes+download_bytes),0) from proxy_usage_reservations where subscription_id=$1),(select coalesce(sum(upload_bytes+download_bytes),0) from traffic_usage_reports where subscription_id=$1),(select count(*) from network_sessions where subscription_id=$1 and state='online') from user_subscriptions where id=$1`, sub).Scan(&used, &open, &settled, &ledger, &online))
+				if open == 0 && online == 0 || time.Now().After(end) {
+					break
+				}
+			}
+			t.Logf("unlimited=%v n=%d statuses=%v used=%d settled=%d ledger=%d expected=%d open=%d online=%d", unlimited, n, counts, used, settled, ledger, total, open, online)
+			if counts[200] != n || used != total || settled != total || ledger != total || open+online != 0 {
+				t.Fatal("lifecycle mismatch")
+			}
+			if probe {
+				return
+			}
+		}
+
+		check(store.RegisterNode(ctx, node, "test", 200, 8080))
+		proxy := newProxy(true)
+		defer proxy.Close()
+		dial := func() net.Conn {
+			conn, e := net.Dial("tcp", proxy.Listener.Addr().String())
+			check(e)
+			check(conn.SetDeadline(time.Now().Add(20 * time.Second)))
+			_, e = io.WriteString(conn, "CONNECT ps5.np.playstation.net:443 HTTP/1.1\r\nHost: ps5.np.playstation.net:443\r\n\r\n")
+			check(e)
+			resp, e := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "CONNECT"})
+			check(e)
+			if resp.StatusCode != 200 {
+				t.Fatalf("CONNECT: %d", resp.StatusCode)
+			}
+			return conn
+		}
+		echo := func(conn net.Conn, size int) {
+			data := bytes.Repeat([]byte{7}, size)
+			_, e := conn.Write(data)
+			check(e)
+			got := make([]byte, size)
+			_, e = io.ReadFull(conn, got)
+			check(e)
+			if !bytes.Equal(data, got) {
+				t.Fatal("payload mismatch")
+			}
+			total += 2 * size
+		}
+		wait := func(done func() bool) {
+			for end := time.Now().Add(8 * time.Second); !done(); time.Sleep(25 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("timed out waiting for lifecycle transition")
+				}
+			}
+		}
+		reject.Store(true)
+		failed, e := net.Dial("tcp", proxy.Listener.Addr().String())
+		check(e)
+		check(failed.SetDeadline(time.Now().Add(10 * time.Second)))
+		_, e = io.WriteString(failed, "CONNECT ps5.np.playstation.net:443 HTTP/1.1\r\nHost: ps5.np.playstation.net:443\r\n\r\n")
+		check(e)
+		resp, e := http.ReadResponse(bufio.NewReader(failed), &http.Request{Method: "CONNECT"})
+		check(e)
+		failed.Close()
+		if resp.StatusCode != 503 {
+			t.Fatalf("temporary report failure: %d", resp.StatusCode)
+		}
+		delay.Store(true)
+		conn := dial()
+		delay.Store(false)
+		echo(conn, 512)
+		wait(func() bool { return rotations.Load() > 0 })
+		// Cross a reservation boundary after rotation.
+		for range 65 {
+			echo(conn, 32768)
+		}
+		var id uuid.UUID
+		check(db.QueryRow(ctx, "select id from network_sessions where agent_id=$1 and state='online'", node).Scan(&id))
+		sessions := networksessions.Repository{DB: db}
+		router := chi.NewRouter()
+		router.Post("/{sessionID}", sessions.UserDisconnectHandler)
+		req := httptest.NewRequest("POST", "/"+id.String(), nil)
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req.WithContext(requestcontext.WithUserID(ctx, user)))
+		if w.Code != 202 {
+			t.Fatalf("owner disconnect: %d", w.Code)
+		}
+		commands, e := c.PollCommands(ctx)
+		check(e)
+		if len(commands) != 1 {
+			t.Fatal("missing disconnect command")
+		}
+		ok, e := c.Registry.Disconnect(ctx, commands[0].SessionID)
+		check(e)
+		if !ok {
+			t.Fatal("registry missed active tunnel")
+		}
+		check(c.Acknowledge(ctx, commands[0].CommandID, ok))
+		if _, e = conn.Read(make([]byte, 1)); e != io.EOF {
+			t.Fatalf("expected disconnect, got %v", e)
+		}
+		conn.Close()
+		// Exhaust close retries, then recover the finalized record from disk.
+		conn = dial()
+		echo(conn, 512)
+		failures.Store(3)
+		conn.Close()
+		wait(func() bool {
+			var n int
+			check(db.QueryRow(ctx, "select count(*) from network_sessions where agent_id=$1 and state='online'", node).Scan(&n))
+			return failures.Load() == 0 && n == 0
+		})
+		recovered := edge.Spool{Dir: c.Spool.Dir}
+		check(recovered.Recover())
+		check(recovered.Replay(ctx, c))
+		check(recovered.Replay(ctx, c))
+		var used, open, ledger, unused int
+		check(db.QueryRow(ctx, `select used_bytes,(select count(*) from proxy_usage_reservations where subscription_id=$1 and settled_at is null),(select coalesce(sum(upload_bytes+download_bytes),0) from traffic_usage_reports where subscription_id=$1),(select count(*) from proxy_usage_reservations where subscription_id=$1 and not activated and settled_at is not null and upload_bytes+download_bytes=0) from user_subscriptions where id=$1`, sub).Scan(&used, &open, &ledger, &unused))
+		t.Logf("renewals=%d after disconnect and replay: used=%d ledger=%d expected=%d open=%d unused=%d", rotations.Load(), used, ledger, total, open, unused)
+		if used != total || ledger != total || open != 0 || unused != 20 {
+			t.Fatal("post-replay mismatch")
+		}
+	}
+}
