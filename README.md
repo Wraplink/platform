@@ -147,8 +147,8 @@ Production includes a **send-only Postfix + OpenDKIM** mail relay in the `mail` 
 For restricted networks, configure optional build-time proxy arguments in `.env` (the verified SOCKS5 URL can be used):
 
 ```dotenv
-BUILD_HTTP_PROXY=socks5h://192.168.10.114:10810
-BUILD_HTTPS_PROXY=socks5h://192.168.10.114:10810
+BUILD_HTTP_PROXY=socks5h://proxy.example.com:1080
+BUILD_HTTPS_PROXY=socks5h://proxy.example.com:1080
 ```
 
 Then build the mail image with `docker compose -f compose.yml -f compose.prod.yml build mail`. These arguments are supplied only to the mail image build and are independent of `MAIL_PROXY_ENABLED`, `MAIL_PROXY_HOST`, and `MAIL_PROXY_PORT`, which control outbound SMTP at runtime. Leave the build values blank when direct package downloads work. Build-time proxy settings do not configure Docker daemon image pulls.
@@ -220,3 +220,23 @@ See [environment variables](docs/environment-variables.md) for the complete sett
 ## Multi-controller shared allocations
 
 The optional backend-authoritative allocation mode lets independent DNS controllers consume the same active SNI and Full Route leases. Keep `WRAPLINK_SHARED_ALLOCATIONS_ENABLED=false` until coordinated staging validation is complete. See [migration and rollback](docs/shared-allocations-migration.md) and [environment variables](docs/environment-variables.md).
+
+### Google OAuth through the platform SOCKS5 proxy
+
+When direct Google OAuth HTTPS access is restricted, reuse the platform outbound SOCKS5 listener. Set the following in the private production `.env` file:
+
+```dotenv
+GOOGLE_OAUTH_PROXY_ENABLED=true
+GOOGLE_OAUTH_PROXY_URL=socks5h://proxy.example.com:1080
+GOOGLE_OAUTH_HTTP_TIMEOUT=30s
+```
+
+Replace the example hostname and port with the existing listener reachable from the backend container. Container loopback is not host loopback. Restrict listener access to trusted clients; do not expose an unauthenticated proxy publicly. Keep actual addresses and credentials out of Git. SOCKS5 resolves destination hostnames through the proxy. This setting affects only the Google OAuth HTTP client, not browser redirects, SMTP, builds, or customer connection modes. TLS verification remains enabled; proxy failures do not fall back to direct access.
+
+Deploy a backend revision supporting these settings, then recreate the backend:
+
+```sh
+docker compose -f compose.yml -f compose.prod.yml up -d --build --force-recreate backend
+```
+
+Verify existing-user Google sign-in and new-user registration, and check backend logs for OAuth failures. To roll back, set `GOOGLE_OAUTH_PROXY_ENABLED=false`, clear the proxy URL and optional timeout, and recreate the backend. No database migration is needed for this configuration.
