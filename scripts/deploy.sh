@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
+# Forward optional host proxy settings only to image builds.
+# Docker daemon registry pulls require separate daemon proxy configuration.
+build_args=()
+for key in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
+  if [[ -v "$key" ]]; then
+    build_args+=(--build-arg "$key")
+    export "$key"
+  fi
+done
 mode="${1:-dev}"
 case "$mode" in
   dev) files=(-f compose.yml -f compose.dev.yml -f compose.dns.yml) ;;
@@ -59,6 +68,10 @@ if [[ "$mode" == proxy ]]; then
 fi
   if [[ "$http" == true ]] || enabled EDGE_PROXY_HTTP_ENABLED; then proxy_command+=(-f compose.proxy-http.yml); fi
   unset compose_env running_env
+  if [[ "${options[0]}" == --build && ${#build_args[@]} -gt 0 ]]; then
+    "${proxy_command[@]}" build "${build_args[@]}" edge-proxy
+    options=(--no-build)
+  fi
   "${proxy_command[@]}" up -d "${options[@]}" --wait edge-proxy
   exit
 fi
@@ -83,6 +96,16 @@ if [[ "$mode" == prod && ! -s nginx/generated/default.conf ]]; then
   # setup-ssl.sh checks for an existing certificate inside its Docker volume.
   # Do not inspect root-owned certificate directories from the host account.
   bash scripts/setup-ssl.sh
+fi
+if (( ${#build_args[@]} > 0 )); then
+  if [[ "$mode" == dns ]]; then
+    docker compose --env-file .env "${files[@]}" build "${build_args[@]}" dns-control
+    docker compose --env-file .env "${files[@]}" up -d --no-build --no-deps dns-control
+  else
+    docker compose --env-file .env "${files[@]}" build "${build_args[@]}"
+    docker compose --env-file .env "${files[@]}" up -d --no-build
+  fi
+  exit
 fi
 if [[ "$mode" == dns ]]; then
   docker compose --env-file .env "${files[@]}" up -d --build --no-deps dns-control
