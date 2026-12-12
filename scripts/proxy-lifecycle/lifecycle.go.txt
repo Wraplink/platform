@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/miekg/dns"
 	"io"
 	"net"
 	"net/http"
@@ -56,6 +57,22 @@ func TestConnectLifecycle(t *testing.T) {
 	db, err := pgxpool.New(ctx, os.Getenv("TEST_DATABASE_URL"))
 	check(err)
 	defer db.Close()
+	// Exercise the real edge DNS client before routing to the test echo socket.
+	// The local origin consistently returns a valid A and transient AAAA failure.
+	packet, err := net.ListenPacket("udp", "127.0.0.1:0")
+	check(err)
+	origin := dns.Server{PacketConn: packet, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
+		reply := new(dns.Msg).SetReply(q)
+		if q.Question[0].Qtype == dns.TypeA {
+			reply.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 30}, A: net.IPv4(8, 8, 8, 8)}}
+		} else {
+			reply.Rcode = dns.RcodeServerFailure
+		}
+		_ = w.WriteMsg(reply)
+	})}
+	go func() { _ = origin.ActivateAndServe() }()
+	defer origin.Shutdown()
+	resolver := edge.DNS{Address: packet.LocalAddr().String()}
 	store := Store{DB: db}
 	repo := networkentitlement.NewRepository(db)
 	for i, unlimited := range []bool{true, false} {
@@ -151,7 +168,20 @@ func TestConnectLifecycle(t *testing.T) {
 		var total int
 		var rotations atomic.Int32
 		newProxy := func(fast bool) *httptest.Server {
-			server := edge.Server{Plaintext: true, AllowRequest: edge.Limiter().Allow, AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, Context: ctx, HandshakeTimeout: 10 * time.Second, Dial: func(ctx context.Context, _ string) (net.Conn, error) {
+			server := edge.Server{Plaintext: true, AllowRequest: edge.Limiter().Allow, AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, Context: ctx, HandshakeTimeout: 10 * time.Second, Dial: func(ctx context.Context, target string) (net.Conn, error) {
+				if os.Getenv("TEST_PARTIAL_DNS") == "1" {
+					host, _, err := net.SplitHostPort(target)
+					if err != nil {
+						return nil, err
+					}
+					ips, err := resolver.Lookup(ctx, host, func(string) bool { return false })
+					if err != nil {
+						return nil, err
+					}
+					if len(ips) != 1 || ips[0].String() != "8.8.8.8" {
+						return nil, fmt.Errorf("unexpected DNS answer")
+					}
+				}
 				return (&net.Dialer{}).DialContext(ctx, "tcp", up.Addr().String())
 			}}
 			if fast {

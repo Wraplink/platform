@@ -17,10 +17,10 @@ Use sibling backend, edge-proxy and platform checkouts with the candidate change
 ```bash
 # From platform with TEST_DATABASE_URL set to the migrated test database
 bash scripts/proxy-lifecycle/run.sh
-GOFLAGS=-race TEST_EDGE_SKEW_MS=100 bash scripts/proxy-lifecycle/run.sh
+GOFLAGS=-race TEST_PARTIAL_DNS=1 TEST_EDGE_SKEW_MS=100 bash scripts/proxy-lifecycle/run.sh
 ```
 
-The test substitutes the TCP peer address at Accept and routes six hostnames to local echo. TLS protects the real Backend handlers. The two users use separate nodes and plans in successive runs. Each burst starts with a fresh limiter. A barrier holds connections open until SQL verifies the online count. Each plan passed 1, 5, 10, 15, 20, 50 and 100 requests, with 372736 bytes in all three accounting totals. With delayed reporting, accelerated ticket renewal, rollover, owner disconnect and spool replay, each plan reached 4634624 bytes. Nineteen empty tunnels and one injected report outage settled unused. Three injected settlement failures exhausted close retries. Recovery replayed the record twice without double charging. These checks cover isolated failure scenarios. They do not measure sustained capacity through deployed ingress.
+The test substitutes the TCP peer address at Accept and routes six hostnames to local echo. TEST_PARTIAL_DNS=1 sends real edge resolver queries to a local UDP DNS fixture returning an A address and AAAA SERVFAIL. The socket always goes to echo. On backend f3d686e and edge 1c1ce00, the DNS fault alone yielded HTTP 502 and the clock fault alone yielded 503 on the first CONNECT. Both together passed with the candidate changes. TLS protects the real Backend handlers. The two users use separate nodes and plans in successive runs. Each burst starts with a fresh limiter. A barrier holds connections open until SQL verifies the online count. Each plan passed 1, 5, 10, 15, 20, 50 and 100 requests, with 372736 bytes in all three accounting totals. With delayed reporting, accelerated ticket renewal, rollover, owner disconnect and spool replay, each plan reached 4634624 bytes. Nineteen empty tunnels and one injected report outage settled unused. Three injected settlement failures exhausted close retries. The first recovery replay applied the pending record. A second replay left totals unchanged. These checks cover isolated failure scenarios. They do not measure sustained capacity through deployed ingress.
 
 ## Read-only production checks
 
@@ -52,6 +52,16 @@ sudo nsenter -t "$pid" -n ip -6 route show default
 # After installing the candidate, sample before and after the PS5 burst
 sudo nsenter -t "$pid" -n curl -fsS http://127.0.0.1:8090/metrics
 docker logs --since 10m "$cid" 2>&1 | grep 'proxy operation failed'
+```
+
+To compare DNS families, use the configured origin from the previous command in the Canadian container network namespace. Set DNS_IP and DNS_PORT to the address and port separately. This query does not send proxy credentials.
+
+```bash
+for host in ps5.np.playstation.net home.rnps.dl.playstation.net image.api.np.km.playstation.net fuk01.ps5.update.playstation.net envelope2.np.dl.playstation.net control-center.rnps.dl.playstation.net; do
+  for family in A AAAA; do
+    sudo nsenter -t "$pid" -n dig @"${DNS_IP:?}" -p "${DNS_PORT:?}" "$host" "$family" +time=2 +tries=1 +noall +comments +answer +stats
+  done
+done
 ```
 
 Correlate connect_start with backend_sessions_report, backend_usage_reserve, registry and spool by correlation_id. Check dns_a, dns_aaaa, dial_ipv4, dial_ipv6 and upstream independently. A recovered DNS failure does not imply 502. Logs sample one event per operation and category per second. JSON counters are cumulative since process start. Divide duration_us_total deltas by count deltas for mean latency. Keep the health listener private.

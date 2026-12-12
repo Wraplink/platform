@@ -17,6 +17,8 @@ on:
       - compose.edge.yml
       - docs/edge-proxy.md
       - scripts/shared-quota-lab/**
+      - scripts/proxy-lifecycle/**
+      - docs/proxy-connect.md
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
   pull_request:
@@ -36,6 +38,8 @@ on:
       - compose.edge.yml
       - docs/edge-proxy.md
       - scripts/shared-quota-lab/**
+      - scripts/proxy-lifecycle/**
+      - docs/proxy-connect.md
       - config/edge-proxy.env.example
       - .github/workflows/proxy-deploy-check.yml
 permissions:
@@ -48,6 +52,7 @@ jobs:
       - name: Check lab runner syntax
         run: |
           bash -n scripts/shared-quota-lab/build.sh
+          bash -n scripts/proxy-lifecycle/run.sh
           bash -n scripts/deploy.sh
           bash scripts/test-proxy-deploy-overlays.sh
           bash -n scripts/install-proxy-certbot-hook.sh
