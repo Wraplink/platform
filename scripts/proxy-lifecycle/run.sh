@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
-# Use only a disposable, fully migrated PostgreSQL database.
+# Provision a new database for every invocation. Never accept an external DSN.
 set -euo pipefail
-: "${TEST_DATABASE_URL:?set a disposable test database URL}"
+unset DATABASE_URL TEST_DATABASE_URL PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGPASSFILE PGOPTIONS
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+db=""
+cleanup() {
+  if [[ -n "$db" ]]; then docker rm -f "$db" >/dev/null || true; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+export PROXY_LAB_PASSWORD
+PROXY_LAB_PASSWORD=$(openssl rand -hex 24)
+db=$(docker run --rm -d --tmpfs /var/lib/postgresql/data:rw \
+  -e POSTGRES_DB=proxy_lifecycle_test -e POSTGRES_USER=proxy_lab \
+  -e POSTGRES_PASSWORD="$PROXY_LAB_PASSWORD" -p 127.0.0.1::5432 postgres:17-alpine)
+export PROXY_LAB_PORT
+PROXY_LAB_PORT=$(docker port "$db" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')
+[[ $PROXY_LAB_PORT =~ ^[0-9]+$ ]]
+for attempt in {1..60}; do
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U proxy_lab -d proxy_lifecycle_test >/dev/null; then break; fi
+  sleep 1
+done
+cat "$root"/backend/migrations/*.up.sql | docker exec -i "$db" \
+  psql -X -q -v ON_ERROR_STOP=1 -U proxy_lab -d proxy_lifecycle_test
 for repo in backend edge-proxy; do
   mkdir "$tmp/$repo"
   cp -R "$root/$repo"/{go.mod,go.sum,internal} "$tmp/$repo/"

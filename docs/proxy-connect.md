@@ -12,10 +12,10 @@ The original edge burst bucket returned 60 successes and 40 HTTP 429s for 100 si
 
 ## Reproduce locally
 
-Use sibling backend, edge-proxy and platform checkouts with the candidate changes, Go 1.26 and a disposable PostgreSQL 17 database with all backend migrations through 129. The runner makes temporary source copies and a Go workspace. The bridge exposes the actual internal implementations only in that workspace.
+Use sibling backend, edge-proxy and platform checkouts with the candidate changes, Go 1.26, Docker and OpenSSL. Each invocation starts a disposable PostgreSQL 17 container with a random password, loopback-only random port and temporary storage. It applies the backend migrations inside that container and ignores inherited database URLs. The runner makes temporary source copies and a Go workspace. The bridge exposes the actual internal implementations only in that workspace.
 
 ```bash
-# From platform with TEST_DATABASE_URL set to the migrated test database
+# From platform
 bash scripts/proxy-lifecycle/run.sh
 GOFLAGS=-race TEST_PARTIAL_DNS=1 TEST_EDGE_SKEW_MS=100 bash scripts/proxy-lifecycle/run.sh
 ```
@@ -24,7 +24,7 @@ The test substitutes the TCP peer address at Accept and routes six hostnames to 
 
 ## Clock offset and reporting latency
 
-Run `TEST_CLOCK_MATRIX=1 bash scripts/proxy-lifecycle/run.sh` with the same disposable database and sibling checkouts. Each cell starts one IP-authorized CONNECT on the unlimited plan. Only the edge-generated ConnectedAt field shifts. The lab adds a delay before the real report handler runs. An old checkout should fail the regression. The runner continues across cells and exits nonzero if any failed.
+Run `TEST_CLOCK_MATRIX=1 bash scripts/proxy-lifecycle/run.sh` with the same sibling checkouts. Each cell starts one IP-authorized CONNECT on the unlimited plan. Only the edge-generated ConnectedAt field shifts. The lab adds a delay before the real report handler runs. An old checkout should fail the regression. The runner continues across cells and exits nonzero if any failed.
 
 | Edge time minus backend time | 0 ms added | 60 ms | 95 ms | 125 ms |
 | --- | --- | --- | --- | --- |
@@ -80,7 +80,9 @@ for host in ps5.np.playstation.net home.rnps.dl.playstation.net image.api.np.km.
 done
 ```
 
-Correlate connect_start with backend_sessions_report, backend_usage_reserve, registry and spool by correlation_id. Check dns_a, dns_aaaa, dial_ipv4, dial_ipv6 and upstream independently. A recovered DNS failure does not imply 502. Logs sample one event per operation and category per second. JSON counters are cumulative since process start. Divide duration_us_total deltas by count deltas for mean latency. Keep the health listener private.
+Correlate connect_start with backend_sessions_report, backend_usage_reserve, registry and spool by correlation_id. Check dns_a, dns_aaaa, dial_ipv4, dial_ipv6 and upstream independently. A recovered DNS failure does not imply 502. Logs sample one event per operation and category per second. JSON counters are cumulative since process start. Divide duration_us_total deltas by count deltas for mean latency. Metrics are only served on a loopback-bound health listener. Keep this listener private. The workflow pins the backend and edge revisions for reproducibility. Update both pins when validating new service revisions.
+
+A transient failed attempt increments backend_usage_settle_failures. Exhausting the close budget increments settlement_retries_exhausted_count. The replay_pending category means a finalized record was persisted for automatic replay. For inspect_spool, verify disk health and compare the durable record with the backend receipt. The settlement_manual_reconciliation_count counter flags uncertain socket writes or interrupted write recovery. Preserve pending intents until reviewed. Never infer zero consumption from a failed response.
 
 ## Deployment after explicit approval only
 
