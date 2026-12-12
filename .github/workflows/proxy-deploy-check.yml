@@ -5,8 +5,12 @@ on:
       - scripts/install-proxy-certbot-hook.sh
       - compose.proxy.yml
       - compose.proxy-http.yml
+      - compose.proxy-socks5.yml
+      - compose.proxy-socks5-udp.yml
+      - scripts/compare-proxy-tcp.py
       - compose.yml
       - scripts/deploy.sh
+      - scripts/test-proxy-deploy-overlays.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -20,8 +24,12 @@ on:
       - scripts/install-proxy-certbot-hook.sh
       - compose.proxy.yml
       - compose.proxy-http.yml
+      - compose.proxy-socks5.yml
+      - compose.proxy-socks5-udp.yml
+      - scripts/compare-proxy-tcp.py
       - compose.yml
       - scripts/deploy.sh
+      - scripts/test-proxy-deploy-overlays.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -41,16 +49,18 @@ jobs:
         run: |
           bash -n scripts/shared-quota-lab/build.sh
           bash -n scripts/deploy.sh
+          bash scripts/test-proxy-deploy-overlays.sh
           bash -n scripts/install-proxy-certbot-hook.sh
           bash -n scripts/checkout.sh
           grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh
-          python3 -m py_compile scripts/shared-quota-lab/run.py
+          python3 -m py_compile scripts/shared-quota-lab/run.py scripts/compare-proxy-tcp.py
       - name: Validate the Proxy Compose configuration
         env:
           EDGE_PROXY_ENV_FILE: config/edge-proxy.env.example
           EDGE_PROXY_TLS_DIR: /tmp/wraplink-test-tls
         run: |
           docker compose -f compose.proxy.yml config --quiet
+          EDGE_PROXY_SOCKS5_UDP_ADVERTISE=127.0.0.1 docker compose -f compose.proxy.yml -f compose.proxy-socks5.yml -f compose.proxy-socks5-udp.yml -f compose.proxy-http.yml config --quiet
           docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --quiet
           docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -e '
             .services["edge-proxy"] as $proxy |

@@ -55,7 +55,7 @@ def token(user,sid):
     return (unsigned+b"."+enc(hmac.digest(jwt_key.encode(),unsigned,"sha256"))).decode()
 user,admin,plan,sub,user_sid,admin_sid=[str(uuid.uuid4()) for _ in range(6)]
 backend_port,socks_port,https_port,health_port=[free() for _ in range(4)]
-subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost,IP:127.0.0.1,IP:11.77.42.1","-out",str(root/"cert"),"-keyout",str(root/"key")],check=True,capture_output=True)
+subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost,IP:127.0.0.1,IP:11.77.42.1","-addext","basicConstraints=critical,CA:FALSE","-out",str(root/"cert"),"-keyout",str(root/"key")],check=True,capture_output=True)
 tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain(root/"cert",root/"key")
 trust=ssl.create_default_context(cafile=str(root/"cert"))
@@ -120,6 +120,10 @@ try:
     wait(lambda:req("/health/live"))
     credentials=req("/api/v1/me/proxy/credentials",token(user,user_sid),{})
     env=os.environ | dict(NO_PROXY="127.0.0.1,11.77.42.1",no_proxy="127.0.0.1,11.77.42.1",EDGE_PROXY_NODE_ID=node,EDGE_PROXY_REGION="isolated",EDGE_PROXY_AUTH_TOKEN=node_secret,EDGE_PROXY_NETWORK_CONTROL_KEY=control,EDGE_PROXY_BACKEND_URL=f"https://11.77.42.1:{gateway.server_port}",EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool"),EDGE_PROXY_DNS_ADDRESS=f"127.0.0.1:{dns.server_address[1]}",EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{socks_port}",EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{https_port}",EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{health_port}",SSL_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_KEY_FILE=str(root/"key"))
+    plain_socks5 = os.getenv("WRAPLINK_LAB_PLAIN_SOCKS5") == "true"
+    if plain_socks5:
+        env.update(EDGE_PROXY_SOCKS5_ENABLED="true", EDGE_PROXY_IP_AUTH_ENABLED="true", EDGE_PROXY_SOCKS5_PORT=str(free()))
+
     os.chmod(root, 0o755)
     limit=13*1024*1024
     allocation,entitlement=[str(uuid.uuid4()) for _ in range(2)]
@@ -212,6 +216,9 @@ try:
     docker("exec","-d",route_name,"sh","-c","ip netns exec usage-origin /probe route-origin 198.19.0.2:47891 > /lab/route-origin.log 2>&1")
     second_socks,second_https,second_health=[free() for _ in range(3)]
     second_env=env | dict(EDGE_PROXY_NODE_ID=second_node, EDGE_PROXY_AUTH_TOKEN=second_secret, EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool-second"), EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{second_socks}", EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{second_https}", EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{second_health}")
+    second_env.pop("EDGE_PROXY_SOCKS5_ENABLED", None)
+    second_env.pop("EDGE_PROXY_SOCKS5_PORT", None)
+
     current_image = os.getenv("WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE")
     rollback_image = os.getenv("WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE")
     if bool(current_image) != bool(rollback_image):
@@ -266,8 +273,10 @@ try:
     p=credentials["password"].encode()
     basic=base64.b64encode(u+b":"+p).decode()
     def tunnel(protocol):
-        port=socks_port if protocol=="socks" else second_https
-        with trust.wrap_socket(socket.create_connection(("127.0.0.1",port),timeout=10),server_hostname="localhost") as conn:
+        plaintext = protocol == "socks" and plain_socks5
+        port = int(env["EDGE_PROXY_SOCKS5_PORT"]) if plaintext else socks_port if protocol == "socks" else second_https
+        sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        with sock if plaintext else trust.wrap_socket(sock, server_hostname="localhost") as conn:
             reader=conn.makefile("rb")
             if protocol=="socks":
                 conn.sendall(b"\x05\x01\x02"); assert reader.read(2)==b"\x05\x02"
