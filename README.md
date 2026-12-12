@@ -242,3 +242,5 @@ docker compose -f compose.yml -f compose.prod.yml up -d --build --force-recreate
 ```
 
 Verify existing-user Google sign-in and new-user registration, and check backend logs for OAuth failures. To roll back, set `GOOGLE_OAUTH_PROXY_ENABLED=false`, clear the proxy URL and optional timeout, and recreate the backend. No database migration is needed for this configuration.
+
+[Content Protection installation and rollback](docs/content-protection.md)

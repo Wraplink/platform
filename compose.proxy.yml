@@ -8,6 +8,7 @@ services:
     init: true
     env_file: ["${EDGE_PROXY_ENV_FILE:-.env.proxy}"]
     environment:
+      WRAPLINK_CONTENT_DIR: /var/lib/content-protection
       EDGE_PROXY_SOCKS_LISTEN: 0.0.0.0:1080
       EDGE_PROXY_HTTP_ENABLED: "false"
       EDGE_PROXY_SOCKS5_ENABLED: "false"
@@ -22,6 +23,7 @@ services:
       - "${EDGE_PROXY_SOCKS_PORT:-1080}:1080"
       - "${EDGE_PROXY_HTTPS_PORT:-8443}:8443"
     volumes:
+      - proxycontent:/var/lib/content-protection
       - proxy-accounting:/var/lib/wraplink
       - "${EDGE_PROXY_TLS_DIR:?Set EDGE_PROXY_TLS_DIR}:/run/proxy-tls:ro"
     healthcheck:
@@ -39,4 +41,5 @@ services:
     stop_grace_period: 35s
 
 volumes:
+  proxycontent:
   proxy-accounting:
