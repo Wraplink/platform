@@ -231,7 +231,7 @@ To use the proxy for all HTTP(S) Git remotes instead, set `git config --global h
 
 ## 4. Docker: distinguish three different proxy paths
 
-**A. Docker Compose build arguments (downloads inside image builds).** The existing mail build in `compose.yml` accepts:
+**A. Docker Compose build arguments (downloads inside image builds).** Local service builds accept:
 
 ```dotenv
 BUILD_HTTP_PROXY=socks5h://PROXY_LAN_IP:10810
@@ -242,9 +242,9 @@ BUILD_HTTPS_PROXY=socks5h://PROXY_LAN_IP:10810
 docker compose -f compose.yml -f compose.prod.yml build --no-cache mail
 ```
 
-Use a proxy address reachable **from the build environment**. This SOCKS5 setting has been verified for the mail Dockerfile's APT operations; do not assume every build tool supports SOCKS5. These variables currently apply **only to the mail build**, not to all services. To proxy another build, explicitly wire suitable build arguments into that service's Dockerfile/Compose configuration. Do not pass secrets through public build arguments.
+Use a proxy address reachable **from the build environment**. This SOCKS5 setting has been verified for the mail Dockerfile's APT operations; do not assume every build tool supports SOCKS5. These variables apply to backend, web, mail, DNS Control, Edge Agent and Edge Proxy builds. `scripts/deploy.sh` also exports them as uppercase and lowercase HTTP(S) proxy variables for Docker CLI/BuildKit registry authentication. Do not pass secrets through public build arguments.
 
-**B. Docker Engine image pulls (daemon).** `docker pull`, base-image fetching and registry access use the Docker daemon's egress, not APT or Git settings. Do not assume `socks5h://` works as a daemon HTTP(S) proxy. For blocked registries, provision a **trusted local HTTP CONNECT forward proxy** that itself routes through SOCKS5, then configure the Docker daemon to use its HTTP URL. Example, assuming an independently installed/verified HTTP CONNECT bridge listens at `127.0.0.1:3128`:
+**B. Docker Engine image pulls (daemon).** `docker pull`, base-image fetching and registry access use the Docker daemon's egress, not APT or Git settings. On the tested Docker host, `socks5://PROXY_LAN_IP:10810` works for the daemon. Set both HTTP_PROXY and HTTPS_PROXY in the systemd drop-in to that URL. If direct SOCKS5 is unsupported, use the HTTP bridge below. For blocked registries, provision a **trusted local HTTP CONNECT forward proxy** that itself routes through SOCKS5, then configure the Docker daemon to use its HTTP URL. Example, assuming an independently installed/verified HTTP CONNECT bridge listens at `127.0.0.1:3128`:
 
 ```bash
 mkdir -p /etc/systemd/system/docker.service.d
@@ -261,6 +261,18 @@ docker pull hello-world
 ```
 
 **Do not apply this daemon configuration until the HTTP bridge exists and passes a test**, for example `curl -I --proxy http://127.0.0.1:3128 https://registry-1.docker.io/v2/` (an HTTP 401 from the registry is an expected sign of connectivity). Restarting Docker can interrupt running WrapLink containers; plan a maintenance window. Remove the drop-in, reload systemd and restart Docker to revert. If your daemon already has proxy settings, reconcile rather than overwrite them. The bridge is not installed by this guide.
+
+**CLI authentication troubleshooting.** If BuildKit reports `POST https://auth.docker.io/token: 403 Forbidden`, test the anonymous GET token endpoint through SOCKS5 (discard the token body), then retry with CLI proxy variables:
+
+```bash
+curl --proxy socks5h://PROXY_LAN_IP:10810 -sS -o /dev/null -w '%{http_code}\\n' 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/golang:pull'
+export HTTP_PROXY=socks5h://PROXY_LAN_IP:10810 HTTPS_PROXY=socks5h://PROXY_LAN_IP:10810
+export http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY"
+export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+docker pull golang:1.26
+```
+
+A successful GET does not prove POST authentication works. Configure `BUILD_HTTP_PROXY` and `BUILD_HTTPS_PROXY` in `.env` for automatic CLI exports during platform deployment. No daemon restart is performed by deploy.sh.
 
 **C. Runtime containers.** Host `127.0.0.1` does not refer to the host inside a container. Configure a host/LAN reachable proxy endpoint, network policy and per-service proxy variables as required. The mail relay's `MAIL_PROXY_ENABLED`, `MAIL_PROXY_HOST`, and `MAIL_PROXY_PORT` control **SMTP egress**, not Docker pulls or image builds. Do not route internal service-to-service traffic through an external proxy; set appropriate `NO_PROXY` for your deployment.
 
