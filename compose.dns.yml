@@ -4,6 +4,9 @@ services:
     build:
       context: ./services/dns-control
       dockerfile: Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
     restart: unless-stopped
     env_file: .env
     environment:
