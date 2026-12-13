@@ -35,6 +35,8 @@ services:
       context: ./services/backend
       dockerfile: ../../docker/go.Dockerfile
       args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
         MAIN_PACKAGE: ./cmd/api
     restart: unless-stopped
     env_file: .env
@@ -98,6 +100,8 @@ services:
       context: ./services/web
       dockerfile: Dockerfile
       args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
         NEXT_PUBLIC_API_BASE_URL: ""
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
     restart: unless-stopped
