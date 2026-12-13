@@ -272,6 +272,8 @@ See the [CONNECT diagnostics and Canadian rollout guide](proxy-connect.md) for r
 
 ## Upgrade V2Ray and Xray profiles
 
+See the [environment reference](environment-variables.md#edge-proxy-deployment) for listener ports and authentication defaults. Platform reads plaintext password switches from the Compose `.env`. The overlay overrides values in `.env.proxy`. For a TLS-only node, enable `EDGE_PROXY_IP_AUTH_ENABLED=true` in the private node file if clients need IP authorization.
+
 1. Record the current web and proxy revisions, image tags, Compose project and listener settings. Check for an existing HTTP credential override in the host environment before upgrading. No new database migrations are required for these changes.
 2. Keep the existing public IPv4, ports, IP authorization and TLS hostname. Prefer HTTPS CONNECT or TLS SOCKS5 for passwords. Both plaintext password switches default to false. Only on a trusted network where exposed credentials are acceptable, explicitly set `EDGE_PROXY_HTTP_CREDENTIALS_ENABLED=true` or `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED=true` for the required listener. On HTTP, an IP-only listener rejects a supplied Basic header with 403. Password-enabled listeners issue a Basic challenge with 407 on failure.
 3. For an existing HTTP node, drain sessions on one node at a time and run `bash scripts/deploy.sh proxy --image --http` with the approved edge image and updated Platform checkout. Omit `--image` for a source build. Preserve the accounting spool. Check readiness and the PS5 IP path before continuing. TLS-only installations can keep their existing listeners.
