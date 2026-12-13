@@ -10,6 +10,22 @@ case "$mode" in
   proxy) files=(-f compose.proxy.yml) ;;
   *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge|proxy [--image] [--http]]" >&2; exit 2 ;;
 esac
+# Resolve Compose settings without sourcing .env as shell code.
+# Export explicit build proxies for the CLI-side registry token exchange.
+if [[ -f .env ]]; then
+  proxy_env=$(docker compose --env-file .env "${files[@]}" config --environment)
+  for scheme in HTTP HTTPS; do
+    value=$(sed -n "s/^BUILD_${scheme}_PROXY=//p" <<< "$proxy_env")
+    if [[ -n "$value" ]]; then
+      export "${scheme}_PROXY=$value" "${scheme,,}_proxy=$value"
+    fi
+  done
+  if [[ -n "${HTTP_PROXY:-}${HTTPS_PROXY:-}" ]]; then
+    export NO_PROXY="localhost,127.0.0.1,::1,postgres,backend,web,dns-control,nginx${NO_PROXY:+,$NO_PROXY}"
+    export no_proxy="$NO_PROXY"
+  fi
+  unset proxy_env scheme value
+fi
 if [[ "$mode" == proxy ]]; then
   shift
   options=(--build)
