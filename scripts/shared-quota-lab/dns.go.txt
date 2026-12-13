@@ -1,0 +1,103 @@
+// Built inside a disposable copy of dns-control so the lab uses production
+// snapshot clients, entitlement checks, DNS policy matching and allocation routing.
+package main
+
+import (
+	"context"
+	"fmt"
+	mdns "github.com/miekg/dns"
+	"github.com/wraplink/dns-control/internal/agentregistry"
+	"github.com/wraplink/dns-control/internal/allocation"
+	dns "github.com/wraplink/dns-control/internal/dns"
+	"github.com/wraplink/dns-control/internal/domain"
+	"github.com/wraplink/dns-control/internal/entitlement"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"time"
+)
+
+func must(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+func main() {
+	address := net.JoinHostPort(os.Getenv("LAB_DNS"), "1053")
+	if len(os.Args) > 1 {
+		typ := uint16(mdns.TypeA)
+		if os.Getenv("WRAPLINK_LIVE_QUOTA_IPV6") == "true" {
+			typ = mdns.TypeAAAA
+		}
+		q := new(mdns.Msg)
+		q.SetQuestion(mdns.Fqdn(os.Args[1]), typ)
+		response, _, err := new(mdns.Client).Exchange(q, address)
+		must(err)
+		for _, rr := range response.Answer {
+			switch v := rr.(type) {
+			case *mdns.A:
+				fmt.Println(v.A)
+				return
+			case *mdns.AAAA:
+				fmt.Println(v.AAAA)
+				return
+			}
+		}
+		log.Fatalf("no DNS answer, rcode %d", response.Rcode)
+	}
+	ctx := context.Background()
+	url, key := os.Getenv("WRAPLINK_LIVE_QUOTA_BACKEND"), os.Getenv("LAB_CONTROL")
+	grants, err := entitlement.NewClient(url, key).Fetch(ctx)
+	must(err)
+	access := entitlement.NewStore(time.Minute)
+	access.Replace(grants)
+	g, ok := access.Get(net.ParseIP(os.Getenv("WRAPLINK_LIVE_QUOTA_SNI_CLIENT")))
+	if !ok || g.ConnectionMode != os.Getenv("WRAPLINK_LIVE_QUOTA_MODE") || g.SubscriptionID != os.Getenv("WRAPLINK_LIVE_QUOTA_SUBSCRIPTION") {
+		log.Fatal("entitlement mismatch")
+	}
+	policies, err := domain.NewClient(url, key).Fetch(ctx)
+	must(err)
+	rules, err := domain.NewStore(policies.Domains)
+	must(err)
+	leases := allocation.NewStore()
+	snapshot, err := (allocation.SnapshotClient{BaseURL: url, ControlKey: key}).Fetch(ctx)
+	must(err)
+	must(leases.ReplaceSharedSnapshot(snapshot, time.Minute))
+	agents := agentregistry.NewStore()
+	for _, l := range snapshot.Leases {
+		agents.Upsert(l.AgentID, "lab", agentregistry.Capacity{SNI: 1, Route: 1})
+		if l.Type == allocation.TypeSNI {
+			agents.SetDiagnostics(l.AgentID, agentregistry.Diagnostics{SNIEnabled: true, GamingDynamicEnabled: true, AdvertisedIPs: []string{l.Address}}, "")
+		}
+	}
+	// The upstream is isolated. The policy decision and wire response are real.
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		must(err)
+		var q mdns.Msg
+		must(q.Unpack(data))
+		m := new(mdns.Msg)
+		m.SetReply(&q)
+		hdr := mdns.RR_Header{Name: q.Question[0].Name, Rrtype: q.Question[0].Qtype, Class: mdns.ClassINET, Ttl: 10}
+		ip := net.ParseIP(os.Getenv("LAB_DIRECT"))
+		if hdr.Rrtype == mdns.TypeA {
+			m.Answer = []mdns.RR{&mdns.A{Hdr: hdr, A: ip}}
+		} else {
+			m.Answer = []mdns.RR{&mdns.AAAA{Hdr: hdr, AAAA: ip}}
+		}
+		data, err = m.Pack()
+		must(err)
+		_, _ = w.Write(data)
+	}))
+	defer origin.Close()
+	resolver := dns.NewResolver(nil)
+	resolver.SetOriginAgent(origin.URL, "fixture")
+	handler := dns.NewHandler(resolver, rules, leases, access, 10, agents)
+	conn, err := net.ListenPacket("udp", address)
+	must(err)
+	must(os.WriteFile("/lab/dns.ready", nil, 0600))
+	must((&mdns.Server{PacketConn: conn, Handler: handler}).ActivateAndServe())
+}

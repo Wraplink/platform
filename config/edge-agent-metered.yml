@@ -1,0 +1,33 @@
+dns_control:
+  url: ${DNS_CONTROL_API_URL}
+  token: ${DNS_CONTROL_AGENT_TOKEN}
+backend:
+  url: ${WRAPLINK_BACKEND_URL}
+  control_key: ${NETWORK_CONTROL_KEY}
+  usage_outbox_dir: "${EDGE_USAGE_OUTBOX_DIR}"
+  route_usage_enabled: ${EDGE_ROUTE_USAGE_ENABLED}
+  usage_ingest_key: "${NETWORK_USAGE_INGEST_KEY}"
+  route_public_ips: [${EDGE_ROUTE_PUBLIC_IPS}]
+agent:
+  id: "${EDGE_ID}"
+  region: "${EDGE_REGION}"
+  interval: 10s
+  capacity:
+    sni: ${EDGE_SNI_CAPACITY}
+    route: ${EDGE_ROUTE_CAPACITY}
+edge:
+  local_output_dnat: false
+  upstream_dns:
+    - "1.1.1.1:53"
+    - "8.8.8.8:53"
+  addresses: [${EDGE_ADDRESSES}]
+  sni:
+    enabled: ${EDGE_SNI_ENABLED}
+    gaming_dynamic: ${EDGE_GAMING_DYNAMIC}
+    listen_address: "${EDGE_SNI_LISTEN}"
+    max_connections: 1024
+    client_hello_timeout: 5s
+diagnostics:
+  enabled: false
+  listen_address: "127.0.0.1:9091"
+  token: ""
