@@ -5,6 +5,10 @@ services:
     build:
       context: ./services/edge-agent
       dockerfile: Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1,::1}
     network_mode: host
     cap_add: [NET_ADMIN, NET_RAW]
     restart: unless-stopped
