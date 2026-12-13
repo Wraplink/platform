@@ -68,6 +68,8 @@ def token(user,sid):
     return (unsigned+b"."+enc(hmac.digest(jwt_key.encode(),unsigned,"sha256"))).decode()
 user,admin,plan,sub,user_sid,admin_sid=[str(uuid.uuid4()) for _ in range(6)]
 backend_port,socks_port,https_port,health_port=[free() for _ in range(4)]
+block_proxy_settlement = threading.Event()
+proxy_settlement_rejected = threading.Event()
 subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost,IP:127.0.0.1,IP:11.77.42.1","-addext","basicConstraints=critical,CA:FALSE","-out",str(root/"cert"),"-keyout",str(root/"key")],check=True,capture_output=True)
 tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain(root/"cert",root/"key")
@@ -75,6 +77,10 @@ trust=ssl.create_default_context(cafile=str(root/"cert"))
 class TLSBackend(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def proxied(self):
+        if self.path == "/api/v1/internal/network/proxy/usage/settle" and block_proxy_settlement.is_set():
+            proxy_settlement_rejected.set()
+            self.send_error(503, "test settlement outage")
+            return
         c=http.client.HTTPConnection("127.0.0.1",backend_port,timeout=8)
         try:
             n=int(self.headers.get("Content-Length","0"))
@@ -91,9 +97,12 @@ class DNS(socketserver.BaseRequestHandler):
         end=12
         while data[end]!=0: end+=data[end]+1
         question=data[12:end+5]; qtype=struct.unpack("!H",question[-4:-2])[0]
-        if question[:-4]!=b"\x04echo\x04test\x00": return
-        answer=(b"\xc0\x0c"+struct.pack("!HHIH",1,1,1,4)+socket.inet_aton("11.77.42.2")) if qtype==1 else b""
+        address = {b"\x04echo\x04test\x00": "11.77.42.2",
+                   b"\x04http\x04test\x00": "11.77.42.6"}.get(question[:-4])
+        if address is None: return
+        answer=(b"\xc0\x0c"+struct.pack("!HHIH",1,1,1,4)+socket.inet_aton(address)) if qtype==1 else b""
         sock.sendto(data[:2]+struct.pack("!HHHHH",0x8180,1,bool(answer),0,0)+question+answer,self.client_address)
+
 gateway=http.server.ThreadingHTTPServer(("11.77.42.1",0),TLSBackend)
 gateway.socket=tls.wrap_socket(gateway.socket,server_side=True)
 dns=socketserver.UDPServer(("127.0.0.1",0),DNS)
@@ -139,8 +148,16 @@ try:
     credentials=None if edge_mode else req("/api/v1/me/proxy/credentials",token(user,user_sid),{})
     env=os.environ | dict(NO_PROXY="127.0.0.1,11.77.42.1",no_proxy="127.0.0.1,11.77.42.1",EDGE_PROXY_NODE_ID=node,EDGE_PROXY_REGION="isolated",EDGE_PROXY_AUTH_TOKEN=node_secret,EDGE_PROXY_NETWORK_CONTROL_KEY=control,EDGE_PROXY_BACKEND_URL=f"https://11.77.42.1:{gateway.server_port}",EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool"),EDGE_PROXY_DNS_ADDRESS=f"127.0.0.1:{dns.server_address[1]}",EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{socks_port}",EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{https_port}",EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{health_port}",SSL_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_KEY_FILE=str(root/"key"))
     plain_socks5 = os.getenv("WRAPLINK_LAB_PLAIN_SOCKS5") == "true"
+    if not edge_mode:
+        plain_http_port = free()
+        env.update(EDGE_PROXY_HTTP_ENABLED="true", EDGE_PROXY_IP_AUTH_ENABLED="true",
+                   EDGE_PROXY_HTTP_CREDENTIALS_ENABLED="true", EDGE_PROXY_HTTP_PORT=str(plain_http_port))
     if plain_socks5:
-        env.update(EDGE_PROXY_SOCKS5_ENABLED="true", EDGE_PROXY_IP_AUTH_ENABLED="true", EDGE_PROXY_SOCKS5_PORT=str(free()))
+        udp_port = free()
+        env.update(EDGE_PROXY_SOCKS5_ENABLED="true", EDGE_PROXY_IP_AUTH_ENABLED="true",
+                   EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED="true", EDGE_PROXY_SOCKS5_PORT=str(free()),
+                   EDGE_PROXY_SOCKS5_UDP_ENABLED="true", EDGE_PROXY_SOCKS5_UDP_ADVERTISE="127.0.0.1",
+                   EDGE_PROXY_SOCKS5_UDP_PORTS=f"{udp_port}-{udp_port}")
 
     os.chmod(root, 0o755)
     limit=13*1024*1024
@@ -192,6 +209,11 @@ try:
     prefix="wraplink-combined-"+uuid.uuid4().hex[:5]
     proxy_origin,sni_origin,route_name,sni_name=[prefix+"-"+x for x in ("origin-proxy","origin-sni","route","sni")]
     start_container(proxy_origin,"11.77.42.2",["/probe","sink",":7543"])
+    if not edge_mode:
+        http_origin = prefix + "-origin-http"
+        start_container(http_origin,"11.77.42.6",["/probe","http-origin",":7543"])
+        if plain_socks5:
+            docker("exec","-d",proxy_origin,"sh","-c","/probe udp-echo :7543 > /lab/proxy-udp.log 2>&1")
     start_container(sni_origin,"11.77.42.5",["/probe","echo" if edge_mode else "sink",":443"])
     common={
         "WRAPLINK_LIVE_QUOTA_MODE":edge_mode, "WRAPLINK_LIVE_QUOTA_IPV6":str(ipv6).lower(),
@@ -251,13 +273,17 @@ try:
         second_socks,second_https,second_health=[free() for _ in range(3)]
         second_env=env | dict(EDGE_PROXY_NODE_ID=second_node, EDGE_PROXY_AUTH_TOKEN=second_secret, EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool-second"), EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{second_socks}", EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{second_https}", EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{second_health}")
         second_env.pop("EDGE_PROXY_SOCKS5_ENABLED", None)
+        second_env.pop("EDGE_PROXY_SOCKS5_UDP_ENABLED", None)
         second_env.pop("EDGE_PROXY_SOCKS5_PORT", None)
+        second_env.pop("EDGE_PROXY_HTTP_ENABLED", None)
 
         current_image = os.getenv("WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE")
         rollback_image = os.getenv("WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE")
         if bool(current_image) != bool(rollback_image):
             raise ValueError("the Compose stage requires both image references")
-        processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy")], env=env, stdout=(root/"edge-socks.log").open("w"), stderr=subprocess.STDOUT))
+        primary_proxy = subprocess.Popen([str(lab_binaries / "edge-proxy")], env=env,
+                                         stdout=(root/"edge-socks.log").open("w"), stderr=subprocess.STDOUT)
+        processes.append(primary_proxy)
         if current_image:
             tls_dir = root / "compose-tls"
             tls_dir.mkdir()
@@ -292,7 +318,9 @@ try:
             )
             subprocess.run(compose_stage+["up","-d","--no-build"], env=compose_env, check=True)
         else:
-            processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy")], env=second_env, stdout=(root/"edge-http.log").open("w"), stderr=subprocess.STDOUT))
+            second_proxy = subprocess.Popen([str(lab_binaries / "edge-proxy")], env=second_env,
+                                            stdout=(root/"edge-http.log").open("w"), stderr=subprocess.STDOUT)
+            processes.append(second_proxy)
         for port in (health_port, second_health):
             wait(lambda: urllib.request.urlopen(f"http://127.0.0.1:{port}/health/ready",timeout=1).status==204)
     hello=ssl.MemoryBIO()
@@ -331,10 +359,68 @@ try:
     activity_query=f"SELECT extract(epoch from last_activity_at) FROM network_entitlements WHERE id='{entitlement}'"
     activity_before=float(sql(activity_query))
     start=threading.Barrier(3 if edge_mode else 5)
+    http_total = 0
+    proxy_udp_total = 0
+    def socks_password(conn, reader):
+        conn.sendall(b"\x05\x01\x02"); assert reader.read(2)==b"\x05\x02"
+        conn.sendall(b"\x01"+bytes([len(u)])+u+bytes([len(p)])+p); assert reader.read(2)==b"\x01\x00"
+
     if not edge_mode:
         u=credentials["username"].encode()
         p=credentials["password"].encode()
         basic=base64.b64encode(u+b":"+p).decode()
+        target = "http.test:7543"
+        http_upload = b"meter this HTTP request"
+        sql(f"UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id='{sub}'")
+        block_proxy_settlement.set()
+        with socket.create_connection(("127.0.0.1", plain_http_port), timeout=10) as conn:
+            conn.sendall((f"POST http://{target}/accounting HTTP/1.1\r\nHost: {target}\r\n"
+                          f"Proxy-Authorization: Basic {basic}\r\nContent-Length: {len(http_upload)}\r\n\r\n").encode()
+                         + http_upload)
+            with conn.makefile("rb") as reader:
+                wire_response = reader.read()
+        headers, _, body = wire_response.partition(b"\r\n\r\n")
+        assert headers.startswith(b"HTTP/1.1 200 ") and body == b"meter this HTTP response", wire_response
+        http_log = docker("logs", http_origin).strip()
+        assert http_log.startswith("http_received="), http_log
+        http_received = int(http_log.removeprefix("http_received="))
+        http_total = http_received + len(wire_response)
+        proxy_counters = f"""SELECT coalesce(sum(upload_bytes),0)::text || ':' || coalesce(sum(download_bytes),0)::text
+            FROM traffic_usage_reports WHERE subscription_id='{sub}' AND source='proxy'"""
+        assert proxy_settlement_rejected.wait(10)
+        assert list((root/"spool").glob("*.json")), "completed usage was not durably queued"
+        assert sql(proxy_counters) == "0:0"
+        primary_proxy.kill()
+        primary_proxy.wait(timeout=10)
+        block_proxy_settlement.clear()
+        processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy")], env=env,
+                                          stdout=(root/"edge-socks-restart.log").open("w"), stderr=subprocess.STDOUT))
+        wait(lambda:urllib.request.urlopen(f"http://127.0.0.1:{health_port}/health/ready",timeout=1).status==204)
+        wait(lambda:sql(proxy_counters) == f"{http_received}:{len(wire_response)}")
+        wait(lambda:not list((root/"spool").glob("*.json")))
+        usage = req("/api/v1/me/usage?days=2", token(user, user_sid))
+        assert usage["unlimitedBandwidth"] and usage["usedBytes"] == legacy + http_total
+        sql(f"UPDATE user_subscriptions SET unlimited_bandwidth=false,data_limit_bytes={limit} WHERE id='{sub}'")
+        print(f"Plain HTTP settled {http_received} upload bytes and {len(wire_response)} download bytes after outage and Proxy restart.")
+        if plain_socks5:
+            payload = b"meter this SOCKS5 datagram"
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as packet, socket.create_connection(
+                ("127.0.0.1", int(env["EDGE_PROXY_SOCKS5_PORT"])), timeout=10
+            ) as conn, conn.makefile("rb") as reader:
+                packet.bind(("127.0.0.1", 0))
+                packet.settimeout(10)
+                socks_password(conn, reader)
+                conn.sendall(b"\x05\x03\x00\x01\x7f\x00\x00\x01" + struct.pack("!H", packet.getsockname()[1]))
+                relay = reader.read(10)
+                assert relay[:8] == b"\x05\x00\x00\x01\x7f\x00\x00\x01", relay
+                packet.connect(("127.0.0.1", struct.unpack("!H", relay[8:])[0]))
+                packet.send(b"\x00\x00\x00\x03\x09echo.test" + struct.pack("!H", 7543) + payload)
+                reply = packet.recv(2048)
+                assert reply == b"\x00\x00\x00\x01" + socket.inet_aton("11.77.42.2") + struct.pack("!H", 7543) + payload
+            assert (root/"proxy-udp.log").read_text().strip() == f"udp_received={len(payload)}"
+            wait(lambda:sql(proxy_counters) == f"{http_received + len(payload)}:{len(wire_response) + len(payload)}")
+            proxy_udp_total = 2 * len(payload)
+            print(f"SOCKS5 UDP delivered and settled {len(payload)} payload bytes in each direction.")
     def tunnel(protocol):
         plaintext = protocol == "socks" and plain_socks5
         port = int(env["EDGE_PROXY_SOCKS5_PORT"]) if plaintext else socks_port if protocol == "socks" else second_https
@@ -342,8 +428,7 @@ try:
         with sock if plaintext else trust.wrap_socket(sock, server_hostname="localhost") as conn:
             reader=conn.makefile("rb")
             if protocol=="socks":
-                conn.sendall(b"\x05\x01\x02"); assert reader.read(2)==b"\x05\x02"
-                conn.sendall(b"\x01"+bytes([len(u)])+u+bytes([len(p)])+p); assert reader.read(2)==b"\x01\x00"
+                socks_password(conn, reader)
                 conn.sendall(b"\x05\x01\x00\x03\x09echo.test"+struct.pack("!H",7543)); assert reader.read(10)[1]==0
             else:
                 conn.sendall(("CONNECT echo.test:7543 HTTP/1.1\r\nHost: echo.test:7543\r\nProxy-Authorization: Basic "+basic+"\r\n\r\n").encode())
@@ -387,11 +472,17 @@ try:
     udp=received(route_log,"udp_received")
     rt=int((root/"route.bytes").read_text())
     reply=sn if edge_mode else 0
-    actual=px+sn+reply+rt+legacy
+    actual=px+http_total+proxy_udp_total+sn+reply+rt+legacy
     settled=int(sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'"))
-    print(f"Proxy origin={px}, SNI origin={sn}, echo={reply}, routed L3={rt} (TCP payload={tcp}, UDP payload={udp}), legacy={legacy}, independent sum={actual}, settled={settled}, allowance={limit}")
+    print(f"Proxy TCP={px}, HTTP={http_total}, SOCKS5 UDP={proxy_udp_total}, SNI origin={sn}, echo={reply}, routed L3={rt} (TCP payload={tcp}, UDP payload={udp}), legacy={legacy}, independent sum={actual}, settled={settled}, allowance={limit}")
     assert min(sn,tcp,udp)>0
     assert actual == settled <= limit
+    usage = req("/api/v1/me/usage?days=2", token(user, user_sid))
+    ledger_directions = json.loads(sql(f"""SELECT json_build_array(
+        sum(upload_bytes), sum(download_bytes)) FROM traffic_usage_reports WHERE subscription_id='{sub}'"""))
+    assert usage["subscriptionId"] == sub
+    assert usage["usedBytes"] == actual and usage["remainingBytes"] == limit - actual
+    assert [sum(day[direction] for day in usage["daily"]) for direction in ("uploadBytes", "downloadBytes")] == ledger_directions
     print("SIGKILL and restart recovered Full Route TCP/UDP counters and completed SNI journals without changing independently measured usage.")
     if edge_mode:
         assert sn == (root/"client-hello").stat().st_size
@@ -422,7 +513,7 @@ try:
         compose_env["EDGE_PROXY_IMAGE"] = rollback_image
         subprocess.run(compose_stage + ["up", "-d", "--no-build"], env=compose_env, check=True)
     else:
-        old_proxy = processes.pop()
+        old_proxy = second_proxy
         old_proxy.terminate()
         old_proxy.wait(timeout=10)
         processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy-rollback")], env=second_env, stdout=(root/"edge-rollback.log").open("w"), stderr=subprocess.STDOUT))
