@@ -11,6 +11,7 @@ import socketserver
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -197,7 +198,10 @@ try:
             opts += ["-v",f"{lab_binaries / 'quota-dns'}:/quota-dns:ro"]
         if fixture:
             opts += ["-v", f"{fixture}:/fixture:ro"]
-        if caps: opts+=["--cap-add","NET_ADMIN","--cap-add","SYS_ADMIN","--sysctl","net.ipv4.ip_forward=1"]
+        if caps:
+            opts+=["--cap-add","NET_ADMIN","--cap-add","SYS_ADMIN","--sysctl","net.ipv4.ip_forward=1"]
+            if os.getenv("WRAPLINK_LAB_UNCONFINED_APPARMOR") == "true":
+                opts += ["--security-opt", "apparmor=unconfined"]
         if caps and ipv6:
             opts += ["--sysctl","net.ipv6.conf.all.disable_ipv6=0","--sysctl","net.ipv6.conf.default.disable_ipv6=0","--sysctl","net.ipv6.conf.all.forwarding=1"]
         with tempfile.NamedTemporaryFile(mode="w") as env_file:
@@ -543,6 +547,7 @@ try:
     print("Injected loss of activated Route counters after traffic retained an unsettled hold, left usage unchanged, and kept ingress fenced.")
 
 finally:
+    failed = sys.exc_info()[0] not in (None, SystemExit)
     if "entitlement" in locals():
         sql(f"UPDATE network_entitlements SET status='revoked', revoked_at=now() WHERE id='{entitlement}'")
     if locals().get("dns_seeded"):
@@ -561,6 +566,8 @@ finally:
         try:
             log=subprocess.check_output(["docker","logs",container],stderr=subprocess.STDOUT)
             (root/(container+".log")).write_bytes(log)
+            if failed:
+                print(f"{container}:\n{log.decode(errors='replace')[-6000:]}", file=sys.stderr)
             subprocess.run(["docker","rm","-f",container],capture_output=True,check=True)
         except subprocess.CalledProcessError:
             pass

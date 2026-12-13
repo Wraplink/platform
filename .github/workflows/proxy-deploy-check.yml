@@ -173,6 +173,8 @@ jobs:
       - name: Compare real traffic with the usage ledger and customer API
         env:
           WRAPLINK_LAB_ROLLBACK_REF: 6a95274482c058e8abff39cc992270c5037f9102
+          # The isolated lab nodes create nested network namespaces with iproute2.
+          WRAPLINK_LAB_UNCONFINED_APPARMOR: "true"
           SCENARIO: ${{ matrix.scenario }}
         run: |
           case "$SCENARIO" in
@@ -186,6 +188,8 @@ jobs:
           trap 'docker rm -f "$WRAPLINK_LAB_DB_CONTAINER" >/dev/null 2>&1 || true; docker network rm wraplink-combined-lab >/dev/null 2>&1 || true' EXIT
           bash platform/scripts/shared-quota-lab/build.sh
           docker build -t wraplink-quota-lab:local platform/scripts/shared-quota-lab
+          docker run --rm --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN \
+            --security-opt apparmor=unconfined wraplink-quota-lab:local ip netns add quota-preflight
           docker network create --internal --subnet=11.77.42.0/28 wraplink-combined-lab
           docker run --rm -d --name "$WRAPLINK_LAB_DB_CONTAINER" \
             -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=wraplink_combined_lab \
