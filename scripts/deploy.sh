@@ -10,6 +10,20 @@ case "$mode" in
   proxy) files=(-f compose.proxy.yml) ;;
   *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge|proxy [--image] [--http]]" >&2; exit 2 ;;
 esac
+# BuildKit registry authentication runs in the CLI as well as the daemon.
+# Read only the required values; never source the Compose environment file.
+if [[ -f .env ]]; then
+  proxy_env=$(docker compose --env-file .env "${files[@]}" config --environment)
+  for pair in BUILD_HTTP_PROXY:HTTP_PROXY BUILD_HTTPS_PROXY:HTTPS_PROXY BUILD_NO_PROXY:NO_PROXY; do
+    key=${pair%%:*}
+    target=${pair#*:}
+    value=$(sed -n "s/^${key}=//p" <<< "$proxy_env")
+    if [[ -n "$value" ]]; then
+      export "$target=$value" "${target,,}=$value"
+    fi
+  done
+  unset proxy_env pair key target value
+fi
 if [[ "$mode" == proxy ]]; then
   shift
   options=(--build)

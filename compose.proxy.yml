@@ -4,6 +4,10 @@ services:
     build:
       context: ${EDGE_PROXY_SOURCE:-./services/edge-proxy}
       dockerfile: Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: ${BUILD_NO_PROXY:-localhost,127.0.0.1,::1}
     restart: unless-stopped
     init: true
     env_file: ["${EDGE_PROXY_ENV_FILE:-.env.proxy}"]
