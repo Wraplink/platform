@@ -269,3 +269,23 @@ The plaintext SOCKS5 listener defaults to IP authorization. Plaintext passwords 
 Deployment rejects configured HTTP, SOCKS5 and UDP enablement values other than `true` and `false`. An omitted value inherits the existing container setting. Once a healthy policy refresh completes, active destinations are rechecked within one second. If all policy refreshes fail, the last snapshot expires after five minutes and affected connections close within a further second.
 
 See the [CONNECT diagnostics and Canadian rollout guide](proxy-connect.md) for reproduction, verification and rollback.
+
+## Upgrade V2Ray and Xray profiles
+
+1. Record the current web and proxy revisions, image tags, Compose project and listener settings. Check for an existing HTTP credential override in the host environment before upgrading. No new database migrations are required for these changes.
+2. Keep the existing public IPv4, ports, IP authorization and TLS hostname. Prefer HTTPS CONNECT or TLS SOCKS5 for passwords. Both plaintext password switches default to false. Only on a trusted network where exposed credentials are acceptable, explicitly set `EDGE_PROXY_HTTP_CREDENTIALS_ENABLED=true` or `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED=true` for the required listener. On HTTP, an IP-only listener rejects a supplied Basic header with 403. Password-enabled listeners issue a Basic challenge with 407 on failure.
+3. For an existing HTTP node, drain sessions on one node at a time and run `bash scripts/deploy.sh proxy --image --http` with the approved edge image and updated Platform checkout. Omit `--image` for a source build. Preserve the accounting spool. Check readiness and the PS5 IP path before continuing. TLS-only installations can keep their existing listeners.
+4. Deploy the approved web build. Recopy profiles as custom JSON. For IP authorization, connect from the same public IP first and choose the IP button. For password access use the issued proxy username and secret. Do not rotate existing credentials unless necessary. Clear the clipboard after import.
+5. Check paid and limited accounts, invalid passwords from an authorized IP, session closure, policy blocks and settled byte counts. If needed, revert the web build and proxy revision and restore the original environment. To disable plaintext passwords alone, set both switches to false and recreate the proxy with the same overlays.
+
+### Isolated core regression
+
+With sibling web, backend, platform and edge-proxy checkouts, run
+`TEST_PROXY_CORES=1 bash platform/scripts/proxy-lifecycle/run.sh` from their parent.
+Use Go 1.26, Docker, Python 3, OpenSSL, Node 24, xray and v2ray on PATH.
+Tested with Xray 26.11.9 and V2Ray 5.53.0. The lab uses a disposable PostgreSQL
+database, a simulated peer IP and a TCP echo origin. It changes the local inbound
+port and adds a temporary trust anchor for TLS. It checks manual and generated
+JSON separately, including special characters in a 43-byte fixture secret,
+and reconciles password and IP usage. Run without the flag for the concurrency,
+renewal and disconnect suite.

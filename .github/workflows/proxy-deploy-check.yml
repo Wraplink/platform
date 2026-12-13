@@ -72,6 +72,10 @@ jobs:
             $proxy.environment.EDGE_PROXY_TLS_BUNDLE_FILE == "/run/proxy-tls/tls.pem"
             and ($proxy.ports | map(.target) | sort) == [1080, 8080, 8443]'
           test "$(docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -r '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_ENABLED')" = true
+          for setting in false true; do
+            EDGE_PROXY_HTTP_CREDENTIALS_ENABLED=$setting docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json |
+              jq -e --arg value "$setting" '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_CREDENTIALS_ENABLED == $value'
+          done
       - name: Validate the SNI accounting override
         env:
           DNS_CONTROL_API_URL: https://dns.example.invalid
