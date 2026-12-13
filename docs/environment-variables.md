@@ -390,6 +390,16 @@ Put these settings in the Proxy host’s Platform `.env`:
 | `EDGE_PROXY_ENV_FILE` | Private node environment file, default `.env.proxy`. Relative paths are resolved from the Compose file. |
 | `EDGE_PROXY_TLS_DIR` | Required host directory with `fullchain.pem` and `privkey.pem`, readable by container UID 10001. |
 | `EDGE_PROXY_SOCKS_PORT`, `EDGE_PROXY_HTTPS_PORT` | Host ports for TLS SOCKS5 and HTTPS CONNECT, default `1080` and `8443`. Advertise the same ports in Backend’s `network.proxy-nodes` configuration. |
+| `EDGE_PROXY_HTTP_ENABLED` | Selects the optional HTTP overlay. Disabled on a fresh install. The `--http` flag also selects it. |
+| `EDGE_PROXY_HTTP_BIND_IP`, `EDGE_PROXY_HTTP_PORT` | Plain HTTP host bind and port, default `127.0.0.1` and `8080`. Preserve the source IP for PS5. |
+| `EDGE_PROXY_SOCKS5_ENABLED` | Selects the optional plain SOCKS5 overlay. Disabled on a fresh install. |
+| `EDGE_PROXY_SOCKS5_BIND_IP`, `EDGE_PROXY_SOCKS5_PORT` | Plain SOCKS5 host bind and port, default `127.0.0.1` and `1081`. |
+| `EDGE_PROXY_HTTP_CREDENTIALS_ENABLED` | Allows Basic credentials for HTTP forwarding and CONNECT on the plaintext listener. Defaults to `false`. |
+| `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED` | Allows SOCKS5 username/password negotiation on the plaintext listener. Defaults to `false`. |
+
+Set these switches in the Proxy host’s Compose `.env`. The overlay values override the private node file. Enabling passwords does not publish a port or disable IP authorization. Plaintext credentials are visible on the network. Prefer HTTPS CONNECT or TLS SOCKS5 for passwords. Both TLS listeners accept credentials independently of the plaintext switches.
+
+On upgrades, the deployment script can retain enabled listeners from the running container. Persist the desired settings in `.env`, recreate the service and [verify both authentication paths](edge-proxy.md#upgrade-v2ray-and-xray-profiles).
 
 Export `EDGE_PROXY_PROJECT_NAME` in the shell before calling the deploy script. It defaults to `wraplink-proxy`. Keep the project name stable across upgrades and rollback to preserve the node’s accounting volume.
 
@@ -404,6 +414,8 @@ Set the following in the file selected by `EDGE_PROXY_ENV_FILE`, using `config/e
 | `EDGE_PROXY_DNS_ADDRESS` | Trusted origin resolver as a numeric IP and port. Use brackets around IPv6. |
 | `EDGE_PROXY_MAX_CONNECTIONS` | Combined listener connection limit, default `1000`. |
 | `EDGE_PROXY_DIAL_TIMEOUT`, `EDGE_PROXY_HANDSHAKE_TIMEOUT` | Destination dial timeout and client negotiation timeout, each defaulting to `10s`. |
+
+For TLS-only nodes, `EDGE_PROXY_IP_AUTH_ENABLED` defaults to `false` in the private node file. Set it to `true` for clients using authorized source IPs without credentials. Either plaintext overlay sets it to `true` for the node, including its TLS listeners.
 
 Compose sets the container listener addresses, TLS paths, and persistent spool path. See the [installation and rollback guide](edge-proxy.md#install-and-verify-in-staging).
 
