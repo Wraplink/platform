@@ -16,3 +16,9 @@ trap 'rm -rf "$archive"' EXIT
 CGO_ENABLED=0 go build -o "$bin/probe" "$lab_dir/probe.go"
 git -C "$workspace/edge-proxy" archive "$WRAPLINK_LAB_ROLLBACK_REF" | tar -x -C "$archive"
 (cd "$archive" && go build -buildvcs=false -o "$bin/edge-proxy-rollback" ./cmd/edge-proxy)
+
+# Keep the user's DNS Control checkout unchanged.
+mkdir -p "$archive/dns/cmd/quota-dns"
+cp -R "$workspace/dns-control/internal" "$workspace/dns-control/go.mod" "$workspace/dns-control/go.sum" "$archive/dns/"
+cp "$lab_dir/dns.go.txt" "$archive/dns/cmd/quota-dns/main.go"
+(cd "$archive/dns" && CGO_ENABLED=0 go build -buildvcs=false -o "$bin/quota-dns" ./cmd/quota-dns)

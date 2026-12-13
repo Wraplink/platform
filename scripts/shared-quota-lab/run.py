@@ -28,6 +28,9 @@ ipv6 = os.getenv("WRAPLINK_LAB_IPV6") == "true"
 if ipv6 and not edge_mode:
     raise ValueError("IPv6 requires a Gaming or Developer run")
 client_ip, edge_ip, origin_ip = ("fd42:18::2", "fd42:18::1", "fd42:19::2") if ipv6 else ("198.18.0.2", "198.18.0.1", "198.19.0.2")
+sni_ip, direct_ip = ("2001:db8:18::3","fd42:18::4") if ipv6 else ("198.18.0.3","198.18.0.4")
+def host(address):
+    return f"[{address}]" if ipv6 else address
 edge_host = f"[{edge_ip}]" if ipv6 else edge_ip
 origin_host = f"[{origin_ip}]" if ipv6 else origin_ip
 prefix_len, addr_flags = (64, " nodad") if ipv6 else (24, "")
@@ -161,12 +164,20 @@ try:
       INSERT INTO network_allocations(id,domain,type,state,agent_id,address,generation,destination_ip,protocol,revision,expires_at,destination_port_start,destination_port_end)
       VALUES('{allocation}','{route_agent}.test','route','active','{route_agent}','{edge_ip}',1,'{origin_ip}','tcp_udp',0,now()+interval '10 minutes',47891,47891);
       COMMIT;""")
+    if edge_mode:
+        sql(f"""INSERT INTO network_domain_policies(domain,mode,connection_modes) VALUES
+            ('echo.test','hijack',ARRAY['developer']),('direct.test','normal','{{}}');
+            INSERT INTO network_allocations(id,domain,type,state,agent_id,address,sni,revision,expires_at)
+            VALUES('{uuid.uuid4()}','echo.test','sni','active','{sni_agent}','{sni_ip}','echo.test',0,now()+interval '10 minutes');""")
+        dns_seeded=True
     def docker(*args, **kwargs):
         return subprocess.check_output(["docker",*args], text=True, **kwargs)
     def start_container(name, ip, args, caps=False, node_env=None):
         opts=["run","-d","--name",name,"--network",network_name,"--ip",ip,
             "-v",f"{root}:/lab","-v",f"{lab_binaries / 'probe'}:/probe:ro",
             "-v",f"{lab_binaries / 'quota-node.test'}:/kernel-test:ro"]
+        if edge_mode:
+            opts += ["-v",f"{lab_binaries / 'quota-dns'}:/quota-dns:ro"]
         if fixture:
             opts += ["-v", f"{fixture}:/fixture:ro"]
         if caps: opts+=["--cap-add","NET_ADMIN","--cap-add","SYS_ADMIN","--sysctl","net.ipv4.ip_forward=1"]
@@ -197,6 +208,8 @@ try:
         node_env=common | dict(WRAPLINK_LIVE_QUOTA_ROLE=role, WRAPLINK_LIVE_QUOTA_AGENT=agent, WRAPLINK_LIVE_QUOTA_TOKEN=agent_token)
         if role=="sni":
             node_env["WRAPLINK_LIVE_QUOTA_DEFER_SNI"]="true"
+            if edge_mode:
+                node_env.update(LAB_CONTROL=control,LAB_DNS=edge_ip,LAB_DIRECT=direct_ip)
         elif not ipv6:
             node_env["WRAPLINK_LIVE_QUOTA_LEGACY_KEY"]=control
         pre=("ip netns add usage-client && ip link add sni-host type veth peer name sni-peer && "
@@ -289,6 +302,32 @@ try:
     except ssl.SSLWantReadError:
         (root/"client-hello").write_bytes(hello.read())
         (root/"client-hello").chmod(0o644)
+    sni_target=edge_host
+    route_target=edge_host
+    if edge_mode:
+        for ip in (sni_ip,direct_ip):
+            docker("exec",sni_name,"ip","addr","add",f"{ip}/{prefix_len}","dev","sni-host",*addr_flags.split())
+        if ipv6:
+            docker("exec",sni_name,"ip","-n","usage-client","-6","route","add",sni_ip+"/128","via",edge_ip)
+        docker("exec","-d",sni_name,"sh","-c","/quota-dns >/lab/dns.log 2>&1")
+        docker("exec","-d",sni_name,"/probe","echo",host(direct_ip)+":9443")
+        wait(lambda:ready("dns"))
+        def resolve(name):
+            return docker("exec",sni_name,"ip","netns","exec","usage-client","/quota-dns",name).strip()
+        assert resolve("direct.test")==direct_ip
+        resolved=resolve("echo.test")
+        assert resolved==sni_ip, resolved
+        sni_target=host(resolved)
+        if edge_mode=="developer":
+            routed=resolve(route_agent+".test")
+            assert routed==edge_ip,routed
+            route_target=host(routed)
+        # Direct DNS must reach the echo server without opening a new hold.
+        before=sql(f"SELECT count(*) FROM proxy_usage_reservations WHERE subscription_id='{sub}'")
+        docker("exec",sni_name,"ip","netns","exec","usage-client","/probe","sni",host(resolve("direct.test"))+":9443","/lab/client-hello","echo")
+        assert sql(f"SELECT count(*) FROM proxy_usage_reservations WHERE subscription_id='{sub}'")==before
+        assert int(sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'"))==legacy
+        print("DNS Control snapshots, policy-based SNI and Normal bypass verified",edge_mode)
     activity_query=f"SELECT extract(epoch from last_activity_at) FROM network_entitlements WHERE id='{entitlement}'"
     activity_before=float(sql(activity_query))
     start=threading.Barrier(3 if edge_mode else 5)
@@ -326,8 +365,8 @@ try:
             raise RuntimeError(f"{role} probe: {error.output}") from None
     with ThreadPoolExecutor(max_workers=5) as pool:
         futures=[
-            pool.submit(direct,"tcp",f"{edge_host}:47891"),pool.submit(direct,"udp",f"{edge_host}:47891"),
-            pool.submit(direct,"sni",f"{edge_host}:8443","/lab/client-hello","echo" if edge_mode else "sink")]
+            pool.submit(direct,"tcp",f"{route_target}:47891"),pool.submit(direct,"udp",f"{route_target}:47891"),
+            pool.submit(direct,"sni",f"{sni_target}:8443","/lab/client-hello","echo" if edge_mode else "sink")]
         if not edge_mode:
             futures.extend([pool.submit(tunnel,"socks"),pool.submit(tunnel,"connect")])
         for job in futures: job.result()
@@ -415,6 +454,8 @@ try:
 finally:
     if "entitlement" in locals():
         sql(f"UPDATE network_entitlements SET status='revoked', revoked_at=now() WHERE id='{entitlement}'")
+    if locals().get("dns_seeded"):
+        sql(f"DELETE FROM network_allocations WHERE agent_id='{sni_agent}'; DELETE FROM network_domain_policies WHERE domain IN ('echo.test','direct.test');")
     if "route_agent" in locals():
         sql(f"""DELETE FROM network_allocations WHERE agent_id='{route_agent}';
           DELETE FROM network_route_assignments WHERE domain='{route_agent}.test';

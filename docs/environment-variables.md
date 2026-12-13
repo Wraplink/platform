@@ -434,3 +434,31 @@ Set `DNS_GAMING_EDGE_URLS` to comma-separated trusted HTTPS origins, for example
 With Edge Agent PR #74 or later deployed, use native `origin_dns.tls.enabled: true`, certificate and key paths, and `origin_dns.allowed_ips` with the actual DNS Control egress addresses. Mount the certificate directory read-only using the Edge Agent `docker-compose.tls.yml` overlay. Configure trusted hostname certificates and restrict TCP/9092 at the edge firewall. No Nginx is needed on standalone DNS Control or native TLS edge nodes. Existing central Platform Nginx is unchanged. See the [Edge Agent setup guide](https://github.com/Wraplink/edge-agent/blob/main/docs/new-agent-setup.md). Never send the shared token over public plaintext HTTP. For Cloudflare DNS-01 issuance, renewal and platform configuration, see [Cloudflare DNS-01 for edge origin resolvers](control-api-https.md#cloudflare-dns-01-for-edge-origin-resolvers).
 
 Both origin pools support round-robin, failover and cooldown with the multi-origin DNS Control release. Developer retains managed DNS policies; Gaming rewrites eligible domains. Gaming uses the general pool when its dedicated pool is empty.
+
+### Accounting rollout
+
+See [upgrade, preflight and recovery](bandwidth-accounting.md). Keep existing
+values when upgrading. The deployment script checks the effective Compose
+environment and the agent checks the rendered YAML and journal directory.
+
+| Setting | Default | Scope |
+|---|---|---|
+| WRAPLINK_HOLD_ALERT_AGE | 15m | Backend, whole positive minutes or hours overdue |
+| WRAPLINK_HOLD_ALERT_COUNT | 10 | Backend, positive unresolved count |
+| WRAPLINK_SLACK_WEBHOOK_URL | empty | Optional delivery, monitor logs if empty |
+| WRAPLINK_REQUIRE_SHARED_EDGE_QUOTA | false | Edge first, then Backend and DNS Control |
+| WRAPLINK_SNI_SHARED_QUOTA / WRAPLINK_ROUTE_SHARED_QUOTA | false | Independent edge staging flags, strict enables all active services |
+| EDGE_ROUTE_USAGE_ENABLED | false | Legacy route drain only |
+| EDGE_USAGE_OUTBOX_DIR | empty | Shared mode derives /var/lib/edge-agent/usage, explicitly set this for legacy |
+| EDGE_AGENT_CONFIG | ./config/edge-agent.yml | Preserve existing YAML, opt in to ./config/edge-agent-metered.yml for environment-driven listeners |
+| EDGE_SNI_ENABLED / EDGE_GAMING_DYNAMIC | false | Metered template, enable dynamic only on Gaming SNI hosts |
+| EDGE_ADDRESSES / EDGE_SNI_LISTEN | 127.0.0.1 / 127.0.0.1:8443 | Replace with advertised addresses and listener |
+| EDGE_SNI_CAPACITY / EDGE_ROUTE_CAPACITY | 100 / 0 | Match provisioned services |
+| EDGE_ROUTE_PUBLIC_IPS | empty | Comma-separated dedicated IPs including undrained addresses |
+| DNS_CONTROL_API_URL / WRAPLINK_BACKEND_URL | empty | Edge HTTPS endpoints |
+| EDGE_ID / EDGE_REGION | edge-local-01 / local in example | Keep registered identity and region |
+| NETWORK_CONTROL_SYNC_KEY | generated on fresh install | Matching control secret mapped to NETWORK_CONTROL_KEY on edges |
+| NETWORK_USAGE_INGEST_KEY | generated on fresh install | Same secret on Backend and legacy reporters |
+| DNS_CONTROL_AGENT_TOKEN | generated on fresh install | DNS registration secret |
+| WRAPLINK_NETWORK_SESSIONS_ENABLED / WRAPLINK_BACKEND_AGENT_SNAPSHOT_ENABLED / WRAPLINK_SHARED_ALLOCATIONS_ENABLED | false | Enable all three before strict |
+| WRAPLINK_SESSION_AGENT_TOKEN | empty | Unique registered bearer token per edge |

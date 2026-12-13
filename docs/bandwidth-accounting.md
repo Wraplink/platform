@@ -74,6 +74,119 @@ python3 scripts/shared-quota-lab/run.py
 
 The first four disable Proxy, use a test origin for dynamic Gaming resolution
 or an explicit Developer mapping, echo the ClientHello and compare both
-directions to PostgreSQL. Replaying settlements must leave usage and activity unchanged. IPv6 tests skip the IPv4 legacy drain. The lab injects grants and leases directly and
-does not exercise production DNS. The combined run checks concurrent Proxy
+directions to PostgreSQL. Replaying settlements must leave usage and activity unchanged. IPv6 tests skip the IPv4 legacy drain. Client namespaces query the DNS Control handler over UDP. The handler
+fetches Backend policy, entitlement and shared allocation snapshots. Normal
+answers bypass accounting. Developer uses DNS for its route destination.
+Gaming selects dynamic SNI by design, so its independent TCP/UDP check
+targets the route address explicitly. The harness supplies upstream answers,
+agent diagnostics, grants, test origins and active leases. It requires the
+dns-control checkout alongside the other repos. The combined run checks concurrent Proxy
 and edge consumption, restart recovery, rollback and lost counter fencing.
+
+## Operator sequence
+
+Use reviewed releases in services/backend, services/dns-control, services/edge-agent
+and services/web. Record prior revisions, save the existing environment privately
+and take a database backup. Keep the Compose project name and volumes unchanged.
+Only run init-env.sh on brand new hosts. Never copy a central .env onto an edge.
+
+```sh
+umask 077
+cp -p .env ".env.before-accounting.$(date +%s)"
+docker compose -f compose.yml -f compose.prod.yml config --format json | python3 scripts/check-accounting.py
+```
+
+1. On central hosts enable network sessions, Backend agent snapshots and shared
+   allocations, keep central strict false. Retain the matching control and
+   legacy ingest secrets. If migrating from independent allocations, fence
+   traffic and drain the old allocation inventory first. Use the existing
+   DNS and Web versions until their respective steps. From the platform root
+   run `bash scripts/deploy.sh prod` (includes migration) then
+   `bash scripts/deploy.sh dns`. Prod also refreshes DNS when DoT is enabled.
+   Verify schema version >= 131 and clean status, fresh agent health and
+   allocation snapshots before continuing. Proxy requires no change.
+2. Keep existing session credentials. For a registered agent missing one,
+   generate a unique secret on its host with
+   `umask 077 && openssl rand -hex 32 | tr -d '\n' > agent-session-token`
+   in a new private directory. Use `sha256sum agent-session-token` and
+   supply only the digest and registered ID to psql as digest and agent.
+   Transfer the plaintext through the edge secret manager only.
+   An existing row requires checking its enabled status and credential,
+   never silently overwriting it.
+
+```sql
+SELECT version,dirty FROM schema_migrations;
+INSERT INTO network_session_agent_credentials(agent_id,token_sha256,enabled)
+SELECT id,decode(:'digest','hex'),true FROM network_agent_health
+WHERE id=:'agent' AND length(:'digest')=64
+ON CONFLICT(agent_id) DO NOTHING;
+SELECT agent_id,enabled,token_sha256=decode(:'digest','hex') AS matches
+FROM network_session_agent_credentials WHERE agent_id=:'agent';
+```
+
+3. One host at a time, withdraw it from selection, fence existing clients,
+   wait for traffic to stop and verify legacy delivery. Keep its agent ID and
+   outbox. Compare [settings](environment-variables.md#accounting-rollout)
+   with existing values. Set shared allocations and strict true, individual
+   token, URLs, registration and control secrets. Disable legacy reporting.
+   Keep the existing listener YAML or select the metered template explicitly.
+   Configure dedicated assigned addresses and actual capacities. Do not
+   advertise zero-capacity or loopback fixtures. Confirm the following before
+   bringing the host back into selection.
+
+```sh
+docker compose -f compose.edge.yml config --format json | python3 scripts/check-accounting.py
+docker compose -f compose.edge.yml build edge-agent
+docker compose -f compose.edge.yml run --rm --no-deps edge-agent -check-accounting
+bash scripts/deploy.sh edge
+docker compose -f compose.edge.yml logs --since 5m edge-agent
+```
+
+4. Verify the accounting startup line, current agent heartbeat, successful
+   allocation polls and measured canary deltas. Only after every active edge
+   is upgraded and legacy reports drained, set central strict true and repeat
+   prod then dns. Install the reviewed Web release last with
+   `docker compose -f compose.yml -f compose.prod.yml up -d --build --no-deps web`.
+   Confirm both customer pages refresh. Keep existing Proxy flags and tokens.
+5. Rollback under an ingress fence. Pin previous Web and use the same Web
+   command. Keep new Backend running for settlement. Turn off central strict,
+   repeat prod and dns, then restore one drained edge at a time using the
+   prior reviewed source and saved settings with `bash scripts/deploy.sh edge`.
+   Reopen only when legacy counters and delivery are verified. If legacy
+   accounting is unavailable keep traffic fenced. Preserve new Backend for
+   outstanding holds. Revert it last only after all reporters are compatible,
+   using prod with the prior source. Never downgrade schema or remove volumes.
+
+## Retained reservations
+
+Backend checks every minute. Either threshold logs a warning and enqueues a
+deduplicated Slack alert every 15 minutes while overdue. Monitor scanner
+errors, repeated alerts, agent heartbeats and delivery failures. An expired
+activated hold stays reserved. Check the original boot, journal, kernel and
+independent directional evidence. Stop the affected path before intervention.
+A missing counter or timed-out write proves neither zero nor full use.
+
+Use an authenticated admin curl configuration file with mode 0600, including
+the session and required origin headers. Network monitoring grants read access.
+Follow next with ?after=UUID until empty. Network management is required for
+the second command. Submit only independently verified final bytes with a
+ticket and evidence reference. Leave unknown amounts unresolved and escalated.
+
+```sh
+curl -fsS -K "$ADMIN_CURL" "$API/api/v1/admin/network/usage/holds"
+jq -n --arg id "$HOLD" --argjson upload_bytes "$UP" --argjson download_bytes "$DOWN" --arg evidence "$TICKET" \
+  '{id:$id,upload_bytes:$upload_bytes,download_bytes:$download_bytes,evidence:$evidence}' |
+  curl -fsS -K "$ADMIN_CURL" -H 'Content-Type: application/json' --data-binary @- "$API/api/v1/admin/network/usage/reconcile"
+```
+
+Expect 204. An identical retry cannot apply usage twice. Investigate 409
+against the stored receipt. Verify the agent consumes the receipt and recovers.
+
+```sql
+SELECT id,node_id,reserved_bytes,activated,expires_at,settled_at,
+ upload_bytes,download_bytes,reconciled_by,reconciliation_evidence
+FROM proxy_usage_reservations WHERE subscription_id=:'sub'
+ORDER BY created_at DESC LIMIT 50;
+SELECT node_id,count(*),min(expires_at) FROM proxy_usage_reservations
+WHERE activated AND settled_at IS NULL AND expires_at<=now() GROUP BY node_id;
+```

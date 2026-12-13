@@ -75,6 +75,14 @@ if [[ "$mode" != edge ]]; then
   fi
   unset compose_env
 fi
+compose=(docker compose --env-file .env "${files[@]}")
+"${compose[@]}" config --format json | python3 scripts/check-accounting.py
+if [[ "$mode" == edge ]]; then
+  "${compose[@]}" build edge-agent
+  "${compose[@]}" run --rm --no-deps edge-agent -config /etc/edge-agent/config.yml -check-accounting
+  "${compose[@]}" up -d --no-build --wait edge-agent
+  exit
+fi
 if [[ "$mode" == prod ]]; then
   mkdir -p nginx/generated/api-vhosts
   bash scripts/detect-public-ip.sh

@@ -22,7 +22,7 @@ jobs:
         run: |
           tmp=$(mktemp -d)
           mkdir -p "$tmp/scripts" "$tmp/bin" "$tmp/nginx/generated"
-          cp scripts/deploy.sh "$tmp/scripts/"
+          cp scripts/deploy.sh scripts/check-accounting.py "$tmp/scripts/"
           touch "$tmp/.env"
           echo test > "$tmp/nginx/generated/default.conf"
           printf '#!/bin/bash\nexit 0\n' > "$tmp/scripts/detect-public-ip.sh"
@@ -30,6 +30,8 @@ jobs:
           #!/bin/bash
           if [[ "$*" == *"config --environment"* ]]; then
             printf 'DNS_TLS_CERT_DIR=%s\n' "${TEST_CERT_DIR:-}"
+          elif [[ "$*" == *"config --format json"* ]]; then
+            echo '{"services":{}}'
           else
             printf '%s\n' "$*" > "$TEST_OUTPUT"
           fi
