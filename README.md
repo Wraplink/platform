@@ -31,7 +31,7 @@ Production publishes Web, Backend and the DNS API on loopback, but DNS port 53 p
 
 ### Restricted-network outbound proxy (Debian 13)
 
-For a persistent SSH SOCKS5 tunnel and separate configuration of **APT**, **Git**, **Docker image builds**, **Docker daemon pulls**, and runtime containers, see the [outbound proxy runbook](docs/proxy.md). The runbook includes the unprivileged `wraplink` systemd service, SSH host-key verification, restart diagnostics, proxy security, and rollback steps. Docker daemon pulls require a compatible HTTP CONNECT proxy/bridge; do not assume the mail image's SOCKS5 build arguments configure the daemon.
+For a persistent SSH SOCKS5 tunnel and separate configuration of **APT**, **Git**, **Docker image builds**, **Docker daemon pulls**, and runtime containers, see the [outbound proxy runbook](docs/proxy.md). The runbook includes the unprivileged `wraplink` systemd service, SSH host-key verification, restart diagnostics, proxy security, and rollback steps. Docker daemon pulls require separate proxy configuration; the runbook includes SOCKS5 and HTTP CONNECT options plus CLI authentication.
 
 ### DNS Control deployment
 
@@ -151,7 +151,7 @@ BUILD_HTTP_PROXY=socks5h://proxy.example.com:1080
 BUILD_HTTPS_PROXY=socks5h://proxy.example.com:1080
 ```
 
-Then build the mail image with `docker compose -f compose.yml -f compose.prod.yml build mail`. These arguments are supplied only to the mail image build and are independent of `MAIL_PROXY_ENABLED`, `MAIL_PROXY_HOST`, and `MAIL_PROXY_PORT`, which control outbound SMTP at runtime. Leave the build values blank when direct package downloads work. Build-time proxy settings do not configure Docker daemon image pulls.
+Then build the mail image with `docker compose -f compose.yml -f compose.prod.yml build mail`. These arguments are supplied to Platform service image builds and exported by scripts/deploy.sh for CLI authentication and are independent of `MAIL_PROXY_ENABLED`, `MAIL_PROXY_HOST`, and `MAIL_PROXY_PORT`, which control outbound SMTP at runtime. Leave the build values blank when direct package downloads work. Build-time proxy settings do not configure Docker daemon image pulls.
 
 See **[Self-hosted mail deployment, firewall ports and troubleshooting](docs/self-hosted-mail.md)** for the full runbook, Cloudflare records, DKIM verification, security requirements and diagnostic commands. Do not use the former Mailerever SMTP example for this deployment.
 
