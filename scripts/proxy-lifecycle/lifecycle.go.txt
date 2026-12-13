@@ -8,6 +8,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	edge "github.com/Wraplink/edge-proxy"
@@ -20,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -188,6 +191,33 @@ func TestConnectLifecycle(t *testing.T) {
 		}()
 		var total int
 		var rotations atomic.Int32
+		if os.Getenv("TEST_PROXY_CORES") == "1" {
+			credential, err := store.Rotate(ctx, user)
+			check(err)
+			if !unlimited {
+				credential.Password = `p:@" /?#%+\` + credential.Password[11:]
+				hash := sha256.Sum256([]byte(credential.Password))
+				exec("UPDATE proxy_credentials SET secret_hash=$1 WHERE id=$2", hash[:], credential.ID)
+			}
+			check(runCores(t, a, &c, credential, ip, up.Addr()))
+			// Four transports × two cores × two profile sources × 16 bytes per exchange.
+			const perMethod = 4 * 2 * 2 * 16
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				var used, passwordBytes, online, open int
+				check(db.QueryRow(ctx, `SELECT used_bytes,
+					(SELECT coalesce(sum(upload_bytes+download_bytes),0) FROM proxy_usage_reservations WHERE credential_id=$2),
+					(SELECT count(*) FROM network_sessions WHERE subscription_id=$1 AND state='online'),
+					(SELECT count(*) FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NULL)
+					FROM user_subscriptions WHERE id=$1`, sub, credential.ID).Scan(&used, &passwordBytes, &online, &open))
+				if used == 2*perMethod && passwordBytes == perMethod && online+open == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("used=%d password bytes=%d online=%d open=%d", used, passwordBytes, online, open)
+				}
+			}
+			continue
+		}
 		newProxy := func(fast bool) *httptest.Server {
 			server := edge.Server{Plaintext: true, AllowRequest: edge.Limiter().Allow, AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, Context: ctx, HandshakeTimeout: 10 * time.Second, Dial: func(ctx context.Context, target string) (net.Conn, error) {
 				if os.Getenv("TEST_PARTIAL_DNS") == "1" {
@@ -412,4 +442,66 @@ func TestConnectLifecycle(t *testing.T) {
 			t.Fatal("post-replay mismatch")
 		}
 	}
+}
+
+// Exercise the actual edge handlers, ticket API and accounting against a loopback echo origin.
+func runCores(t *testing.T, a edge.Backend, c *edge.Client, cred Credential, ip net.IP, target net.Addr) error {
+	ctx := t.Context()
+	dial := func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", target.String())
+	}
+	peer := &net.TCPAddr{IP: ip, Port: 12345}
+	handler := edge.Server{AuthorizeIP: a.ValidateIP, Authorize: a.Validate, Renew: a.Renew, Accounting: c, Context: ctx, HandshakeTimeout: 5 * time.Second, Dial: dial}
+	secure := httptest.NewUnstartedServer(handler)
+	secure.Listener = testListener{secure.Listener, peer}
+	dir := t.TempDir()
+	cert, key := dir+"/ca.pem", dir+"/key.pem"
+	if err := exec.CommandContext(ctx, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-keyout", key, "-out", cert).Run(); err != nil {
+		return err
+	}
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	if err != nil {
+		return err
+	}
+	secure.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+	secure.StartTLS()
+	defer secure.Close()
+	handler.Plaintext, handler.AllowPlaintextCredentials = true, true
+	plain := httptest.NewUnstartedServer(handler)
+	plain.Listener = testListener{plain.Listener, peer}
+	plain.Start()
+	defer plain.Close()
+	ports := map[string]int{"http": plain.Listener.Addr().(*net.TCPAddr).Port, "https": secure.Listener.Addr().(*net.TCPAddr).Port}
+	socks := edge.Socks{AuthorizeIP: a.ValidateIP, Authorize: a.Validate, Renew: a.Renew, Accounting: c, HandshakeTimeout: 5 * time.Second, Dial: dial}
+	for _, mode := range []string{"plain", "tls"} {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		defer l.Close()
+		ports[mode] = l.Addr().(*net.TCPAddr).Port
+		l = testListener{l, peer}
+		if mode == "tls" {
+			l = tls.NewListener(l, secure.TLS.Clone())
+		}
+		go func() {
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go socks.Handle(ctx, conn)
+			}
+		}()
+	}
+	input, err := json.Marshal(map[string]any{"ports": ports, "credential": cred})
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "python3", "platform/scripts/proxy-lifecycle/cores.py")
+	cmd.Dir = os.Getenv("PROXY_LAB_ROOT")
+	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert)
+	cmd.Stdin = bytes.NewReader(input)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
 }

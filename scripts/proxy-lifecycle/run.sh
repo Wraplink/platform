@@ -31,6 +31,7 @@ for repo in backend edge-proxy; do
 done
 cp "$here/bridge.go.txt" "$tmp/edge-proxy/bridge.go"
 cp "$here/lifecycle.go.txt" "$tmp/backend/internal/proxycredentials/lifecycle_test.go"
+export PROXY_LAB_ROOT="$root"
 cd "$tmp"
 go work init ./backend ./edge-proxy
 if [[ ${TEST_CLOCK_MATRIX:-0} == 1 ]]; then
