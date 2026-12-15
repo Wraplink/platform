@@ -487,6 +487,19 @@ try:
     assert usage["subscriptionId"] == sub
     assert usage["usedBytes"] == actual and usage["remainingBytes"] == limit - actual
     assert [sum(day[direction] for day in usage["daily"]) for direction in ("uploadBytes", "downloadBytes")] == ledger_directions
+    if not edge_mode:
+        expected_nodes = json.loads(sql(f"""SELECT json_object_agg(node_id, totals) FROM (
+            SELECT node_id, json_build_array(sum(upload_bytes), sum(download_bytes)) AS totals
+            FROM proxy_usage_reservations
+            WHERE subscription_id='{sub}' AND settled_at IS NOT NULL AND node_id IN ('{node}', '{second_node}')
+            GROUP BY node_id
+        ) AS settled_nodes"""))
+        assert set(expected_nodes) == {node, second_node}, expected_nodes
+        admin_nodes = req("/api/v1/admin/network/proxy/nodes", token(admin, admin_sid))
+        actual_nodes = {item["id"]: [item["uploadBytes"], item["downloadBytes"]]
+                        for item in admin_nodes if item["id"] in expected_nodes}
+        assert actual_nodes == expected_nodes, (actual_nodes, expected_nodes)
+        print("Admin node upload and download totals match settled usage for both Proxy nodes.")
     print("SIGKILL and restart recovered Full Route TCP/UDP counters and completed SNI journals without changing independently measured usage.")
     if edge_mode:
         assert sn == (root/"client-hello").stat().st_size
