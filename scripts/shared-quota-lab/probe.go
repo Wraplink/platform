@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"time"
 )
@@ -13,8 +15,13 @@ func main() {
 	switch os.Args[1] {
 	case "sink", "echo":
 		serveTCP()
-	case "route-origin":
-		go serveTCP()
+	case "http-origin":
+		serveHTTP()
+	case "route-origin", "udp-echo":
+		echo := os.Args[1] == "udp-echo"
+		if !echo {
+			go serveTCP()
+		}
 		conn, err := net.ListenPacket("udp", os.Args[2])
 		if err != nil {
 			panic(err)
@@ -22,11 +29,16 @@ func main() {
 		defer conn.Close()
 		buf := make([]byte, 2048)
 		for {
-			n, _, err := conn.ReadFrom(buf)
+			n, peer, err := conn.ReadFrom(buf)
 			if err != nil {
 				panic(err)
 			}
 			fmt.Printf("udp_received=%d\n", n)
+			if echo {
+				if _, err := conn.WriteTo(buf[:n], peer); err != nil {
+					panic(err)
+				}
+			}
 		}
 	default:
 		network := "tcp"
@@ -69,6 +81,38 @@ func main() {
 				}
 			}
 		}
+	}
+}
+
+func serveHTTP() {
+	listener, err := net.Listen("tcp", os.Args[2])
+	if err != nil {
+		panic(err)
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			panic(err)
+		}
+		func() {
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			var wire bytes.Buffer
+			request, err := http.ReadRequest(bufio.NewReader(io.TeeReader(conn, &wire)))
+			if err != nil {
+				panic(err)
+			}
+			defer request.Body.Close()
+			body, err := io.ReadAll(request.Body)
+			if err != nil || request.Method != "POST" || request.URL.Path != "/accounting" || string(body) != "meter this HTTP request" {
+				panic("unexpected HTTP accounting request")
+			}
+			fmt.Printf("http_received=%d\n", wire.Len())
+			const reply = "meter this HTTP response"
+			if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s", len(reply), reply); err != nil {
+				panic(err)
+			}
+		}()
 	}
 }
 

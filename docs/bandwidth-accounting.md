@@ -62,7 +62,7 @@ until audited reconciliation.
 ## Isolated regression
 
 Use the shared quota lab setup in docs/edge-proxy.md with the updated agent
-test binary. Run the five cases sequentially on an isolated test host.
+test binary. Run the six cases sequentially on an isolated test host.
 
 ```sh
 WRAPLINK_LAB_EDGE_MODE=gaming python3 scripts/shared-quota-lab/run.py
@@ -70,6 +70,7 @@ WRAPLINK_LAB_EDGE_MODE=developer python3 scripts/shared-quota-lab/run.py
 WRAPLINK_LAB_IPV6=true WRAPLINK_LAB_EDGE_MODE=gaming python3 scripts/shared-quota-lab/run.py
 WRAPLINK_LAB_IPV6=true WRAPLINK_LAB_EDGE_MODE=developer python3 scripts/shared-quota-lab/run.py
 python3 scripts/shared-quota-lab/run.py
+WRAPLINK_LAB_PLAIN_SOCKS5=true python3 scripts/shared-quota-lab/run.py
 ```
 
 The first four disable Proxy, use a test origin for dynamic Gaming resolution
@@ -82,6 +83,12 @@ targets the route address explicitly. The harness supplies upstream answers,
 agent diagnostics, grants, test origins and active leases. It requires the
 dns-control checkout alongside the other repos. The combined run checks concurrent Proxy
 and edge consumption, restart recovery, rollback and lost counter fencing.
+Both combined runs verify the customer usage endpoint and compare HTTP upload
+and download wire bytes with settled usage after a Backend settlement outage
+and Proxy process restart. The plaintext SOCKS5 case also checks UDP payload
+bytes in both directions. Plaintext credential options are enabled only inside
+the lab. Proxy's admin node page shows settled directional bytes separately
+from the count of active sessions after deploying the updated Backend.
 
 ## Operator sequence
 
