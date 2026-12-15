@@ -244,3 +244,37 @@ docker compose -f compose.yml -f compose.prod.yml up -d --build --force-recreate
 Verify existing-user Google sign-in and new-user registration, and check backend logs for OAuth failures. To roll back, set `GOOGLE_OAUTH_PROXY_ENABLED=false`, clear the proxy URL and optional timeout, and recreate the backend. No database migration is needed for this configuration.
 
 [Content Protection installation and rollback](docs/content-protection.md)
+
+
+## Office location map (OpenStreetMap)
+
+The Contact Us page and footer use a lazy-loaded OpenStreetMap iframe with a localized external map link. No API key or additional npm package is needed. The map uses the standard OpenStreetMap style, not a custom dark tile theme. External service availability and usage policies apply; retain attribution and review [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
+```dotenv
+NEXT_PUBLIC_OFFICE_MAP_LATITUDE=
+NEXT_PUBLIC_OFFICE_MAP_LONGITUDE=
+NEXT_PUBLIC_OFFICE_MAP_ZOOM=17
+```
+
+Set latitude and longitude to the verified office coordinates in decimal degrees (latitude -85 to 85, longitude -180 to 180). Both are required to show the embed; blank or invalid coordinates hide the iframe and leave a localized address-search link. Zoom defaults to 17 and is clamped to 3–19. These are public build-time values, not secrets. No altitude is needed.
+
+For local development set these in `.env.local` and restart the development server. For standalone Docker builds set them in the Compose `.env` and rebuild. For central production use the platform `.env` and the platform Compose build arguments; restarting an existing image alone will not update the map.
+
+### Verification and troubleshooting
+
+- Verify the marker against the actual office location and check both Contact Us and footer in Persian and English, on desktop and mobile.
+- If the iframe is absent, check both coordinate values and rebuild the web image. Confirm the deployed image is the newly built one.
+- If the iframe is blank or blocked, test `https://www.openstreetmap.org` from the affected visitor network and inspect browser console/network errors, including any CSP frame restrictions. The external link remains available but may also be inaccessible if OSM is blocked. Server-side outbound proxy settings do not proxy visitor iframe requests.
+- Check attribution, keyboard navigation, and older mobile browsers before production rollout. Live access from Iran is not guaranteed. The embed sends requests to a third party from the visitor browser.
+- To disable the embed, clear both coordinates and rebuild/recreate only the web service. No database migration is needed.
+
+### Production web-only rebuild
+
+After the Web and Platform map implementation changes are merged and checked out, update `/opt/wraplink/platform/.env`, then run from the platform directory:
+
+```sh
+docker compose -f compose.yml -f compose.prod.yml build web
+docker compose -f compose.yml -f compose.prod.yml up -d --no-deps web
+```
+
+Use the same project name and any additional Compose overlays as the existing deployment. Verify the public pages afterward. No other service restart is required.
