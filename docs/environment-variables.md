@@ -462,3 +462,13 @@ environment and the agent checks the rendered YAML and journal directory.
 | DNS_CONTROL_AGENT_TOKEN | generated on fresh install | DNS registration secret |
 | WRAPLINK_NETWORK_SESSIONS_ENABLED / WRAPLINK_BACKEND_AGENT_SNAPSHOT_ENABLED / WRAPLINK_SHARED_ALLOCATIONS_ENABLED | false | Enable all three before strict |
 | WRAPLINK_SESSION_AGENT_TOKEN | empty | Unique registered bearer token per edge |
+
+## Office map (Web build arguments)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_OFFICE_MAP_LATITUDE` | empty | Decimal latitude, -85 to 85 |
+| `NEXT_PUBLIC_OFFICE_MAP_LONGITUDE` | empty | Decimal longitude, -180 to 180 |
+| `NEXT_PUBLIC_OFFICE_MAP_ZOOM` | 17 | Map zoom, clamped to 3–19 |
+
+Optional public values passed from platform `.env` through `web.build.args` to the Web Dockerfile. Both coordinates must be valid to render the iframe. Rebuild and recreate Web after changes; see [office map deployment and troubleshooting](../README.md#office-location-map-openstreetmap).
