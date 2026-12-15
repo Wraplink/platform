@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: 11f4896ee810efbc2c790b2c7b45f5021fd2553d
+          ref: 0b8290eae6a61c9308467d3150ae20cfbdba56f5
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
