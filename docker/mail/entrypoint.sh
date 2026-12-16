@@ -88,6 +88,7 @@ EOF
   false) echo "Outbound SMTP direct delivery enabled" ;;
   *) echo "MAIL_PROXY_ENABLED must be true or false" >&2; exit 1 ;;
 esac
+if [ -f /usr/local/bin/inbound.sh ]; then sh /usr/local/bin/inbound.sh; fi
 # Only start SMTP after the DKIM signer is running.
 opendkim -x /etc/opendkim.conf -f &
 dkim_pid=$!

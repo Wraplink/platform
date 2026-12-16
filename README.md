@@ -142,7 +142,7 @@ On the first production start, `bash scripts/deploy.sh prod` prompts for a prima
 
 ### Registration and transactional email
 
-Production includes a **send-only Postfix + OpenDKIM** mail relay in the `mail` Compose service. The backend submits registration and password-reset email to `mail:25` over a dedicated private Docker network; no public SMTP ports are published. Delivery to recipient MX servers requires **outbound TCP 25**, correct forward/PTR DNS, SPF, DKIM, DMARC and monitoring.
+By default, production runs a **send-only Postfix + OpenDKIM** mail relay in the `mail` Compose service. The backend submits registration and password-reset email to `mail:25` over a dedicated private Docker network. The default configuration publishes no SMTP ports. Delivery to recipient MX servers requires **outbound TCP 25**, correct forward/PTR DNS, SPF, DKIM, DMARC and monitoring.
 
 For restricted networks, configure optional build-time proxy arguments in `.env` (the verified SOCKS5 URL can be used):
 
@@ -154,6 +154,10 @@ BUILD_HTTPS_PROXY=socks5h://proxy.example.com:1080
 Then build the mail image with `docker compose -f compose.yml -f compose.prod.yml build mail`. These arguments are supplied to local service image builds and the deployment CLI and are independent of `MAIL_PROXY_ENABLED`, `MAIL_PROXY_HOST`, and `MAIL_PROXY_PORT`, which control outbound SMTP at runtime. Leave the build values blank when direct package downloads work. Build-time proxy settings do not configure Docker daemon image pulls.
 
 See **[Self-hosted mail deployment, firewall ports and troubleshooting](docs/self-hosted-mail.md)** for the full runbook, Cloudflare records, DKIM verification, security requirements and diagnostic commands. Do not use the former Mailerever SMTP example for this deployment.
+
+### Optional inbound mail and admin webmail
+
+Keep `MAIL_CENTER_ENABLED=false` to retain the outbound-only configuration. Enabling Mail Center adds a public inbound listener on TCP 25 to the same Postfix service. The backend continues using the private relay. Follow the [Mail Center runbook](docs/mail-center.md) before changing MX records or opening the firewall.
 
 ### Cloudflare Turnstile CAPTCHA
 

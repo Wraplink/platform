@@ -1,0 +1,58 @@
+services:
+  mail:
+    build:
+      target: inbound
+    environment: &lookup
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      MAIL_DB_PASSWORD: ${MAIL_DB_PASSWORD:?}
+      MAIL_DOMAINS: ${MAIL_DOMAINS:?}
+    ports: ["25:2525"]
+    healthcheck:
+      test: ["CMD-SHELL", "postfix status && test -S /var/spool/postfix/shared/lmtp && test -S /var/spool/postfix/shared/auth"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [mailnet, maildb, scan]
+    volumes:
+      - sockets:/var/spool/postfix/shared
+      - ${MAIL_CERT_DIR:?}:/certs:ro
+  postgres:
+    networks: [private, maildb]
+  backend:
+    networks: [private, mailnet, mailbox]
+    environment:
+      MAIL_CENTER_KEY: ${MAIL_CENTER_KEY:?}
+      MAIL_CENTER_ENABLED: "true"
+      MAIL_TLS_NAME: ${MAIL_HOSTNAME:?}
+      MAIL_DOMAINS: ${MAIL_DOMAINS:?}
+  dovecot:
+    build: ./docker/mailbox
+    restart: unless-stopped
+    environment: *lookup
+    networks: [maildb, mailbox]
+    volumes:
+      - sockets:/shared
+      - maildata:/var/vmail
+      - ${MAIL_CERT_DIR:?}:/certs:ro
+    healthcheck:
+      test: ["CMD","doveadm","service","status","imap-login"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  rspamd:
+    image: rspamd/rspamd:3.12.1
+    restart: unless-stopped
+    networks: [scan]
+    volumes:
+      - spamdata:/var/lib/rspamd
+      - ./docker/rspamd/logging.inc:/etc/rspamd/local.d/logging.inc:ro
+networks:
+  scan: {}
+  mailbox:
+    internal: true
+  maildb:
+    internal: true
+volumes:
+  sockets:
+  maildata:
+  spamdata:
