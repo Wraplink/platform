@@ -89,6 +89,9 @@ if [[ "$mode" != edge ]]; then
     fi
     files+=(-f compose.dot.yml)
   fi
+  if [[ "$mode" == prod || "$mode" == dev ]] && grep -qx MAIL_CENTER_ENABLED=true <<< "$compose_env"; then
+    files+=(-f compose.mail.yml)
+  fi
   unset compose_env
 fi
 compose=(docker compose --env-file .env "${files[@]}")
