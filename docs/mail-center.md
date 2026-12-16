@@ -22,7 +22,7 @@ For each domain, substitute your actual host and public addresses. Set the publi
     mail._domainkey.example.test. IN TXT "v=DKIM1; k=rsa; p=REPLACE_WITH_PUBLIC_KEY"
     _dmarc.example.test. IN TXT "v=DMARC1; p=none"
 
-Do not publish an AAAA record for this IPv4-only relay. Allow inbound and outbound TCP 25 and resolver access. Check hosting restrictions on port 25 and DNS blocklist queries. A SOCKS5 route for outbound mail does not forward inbound connections. Keep 587, 993, PostgreSQL, the Rspamd controller and LMTP private. Rspamd handles SPF, DKIM, DMARC and spam according to its rules and DNS availability. Validate scores and actions with your resolver. No antivirus guarantee is provided. Treat every attachment as unsafe.
+Do not publish an AAAA record for this IPv4-only relay. Allow inbound and outbound TCP 25 and resolver access. Check hosting restrictions on port 25 and DNS blocklist queries. A SOCKS5 route for outbound mail does not forward inbound connections. Keep 587, 993, PostgreSQL, the Rspamd controller and LMTP private. Rspamd handles SPF, DKIM, DMARC and spam according to its rules and DNS availability. Validate scores and actions with your resolver. Set MAIL_AV_ENABLED=true to add the private ClamAV scanner via compose.mail-av.yml. Allow memory for signature loading and outbound access for definition updates. Confirm signature freshness and inspect Rspamd CLAM_VIRUS results. Treat scanner downtime as degraded protection. Default installations do not run ClamAV. Treat every attachment as unsafe.
 
 ## Monitoring and recovery
 

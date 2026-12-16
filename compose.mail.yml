@@ -43,7 +43,9 @@ services:
     image: rspamd/rspamd:3.12.1
     restart: unless-stopped
     networks: [scan]
-    volumes: [spamdata:/var/lib/rspamd]
+    volumes:
+      - spamdata:/var/lib/rspamd
+      - ./docker/rspamd/logging.inc:/etc/rspamd/local.d/logging.inc:ro
 networks:
   scan: {}
   mailbox:

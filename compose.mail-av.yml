@@ -1,0 +1,13 @@
+services:
+  clamav:
+    image: clamav/clamav:stable
+    networks: [scan]
+    restart: unless-stopped
+    volumes:
+      - clamdefs:/var/lib/clamav
+  rspamd:
+    depends_on: [clamav]
+    volumes:
+      - ./docker/rspamd/antivirus.conf:/etc/rspamd/local.d/antivirus.conf:ro
+volumes:
+  clamdefs:

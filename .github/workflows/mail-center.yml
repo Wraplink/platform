@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'docker/mail*/**'
+      - 'docker/rspamd/**'
       - 'compose*.yml'
       - 'scripts/*mail*'
       - '.github/workflows/mail-center.yml'
@@ -30,4 +31,4 @@ jobs:
           docker build -f docker/mail/Dockerfile -t wraplink-relay:test .
           bash scripts/test-mail-relay.sh wraplink-relay:test
       - name: Private SMTP, IMAP, quotas and transactional regression
-        run: bash platform/scripts/test-mail-stack.sh backend
+        run: bash platform/scripts/test-mail-stack.sh ../backend

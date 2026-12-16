@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 backend=$(realpath "${1:-../backend}")
-test -r "$backend/migrations/000133_mail_center.up.sql"
+test -r "$backend/migrations/000133_mail_center.up.sql" || { echo "Missing Backend migration 133 in $backend" >&2; exit 1; }
 tmp=$(mktemp -d)
 project="wlmail$(openssl rand -hex 5)"
 dc=(docker compose -p "$project" --env-file "$tmp/test.env" -f compose.yml -f compose.mail.yml -f "$tmp/test.yml")
