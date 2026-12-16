@@ -35,3 +35,17 @@ To roll back, first restore previous MX routing or arrange upstream queuing, sto
 ## Repeatable tests
 
 Run bash scripts/test-mail-relay.sh IMAGE against the default relay build. Run bash scripts/test-mail-stack.sh ../backend with the compatible backend checkout, recent Docker Compose supporting !override, OpenSSL and a free 10.244.199.0/24 subnet. The script builds an isolated project with generated credentials, no published ports and disposable volumes. It applies migrations, checks TLS, relay denial, unknown recipients, impersonation, aliases, forwarding, quotas and persistence across restart, then runs the Go mailbox and transactional integration tests. It destroys only its own random test project.
+
+## Staging acceptance and cutover
+
+Use [Backend migration 133 and its API guide](https://github.com/Wraplink/backend/blob/main/docs/mail-center.md) first. Provision Platform next, then install the [Web admin module](https://github.com/Wraplink/web/blob/main/docs/mail-center.md). Merging code does not authorize production activation.
+
+| Check | Evidence required before changing production MX |
+| --- | --- |
+| Transactional regression | Compare verification, password reset, subscription, bandwidth and admin notifications with the baseline. Confirm event tracking and receipt after disabling a test mailbox. |
+| External delivery | Exchange messages with independent providers in both directions. Inspect received SPF, DKIM and DMARC results. A local queue ID alone cannot confirm delivery. |
+| Domain routing | Verify aliases, local forwarding, unknown recipient rejection, mailbox isolation and the bounce address for the reserved transactional sender. |
+| Filtering | Check the resolver used by Rspamd against DNS blocklist requirements. Verify scanner health and fresh definitions when ClamAV is enabled. |
+| Recovery | Restore a backup on an isolated host, compare mailbox counts and validate access before allowing delivery. |
+
+Keep the existing MX and previous relay configuration available until these checks pass. If transactional mail regresses, halt cutover and follow the rollback procedure above. Record timestamps, queue IDs and outcomes without retaining message bodies, tokens or attachments.

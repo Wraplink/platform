@@ -1,6 +1,6 @@
 # WrapLink self-hosted mail: deployment, firewall and troubleshooting
 
-This runbook describes the **send-only** mail relay in `compose.yml` and `compose.prod.yml` on Debian 13. The backend sends verification/reset messages to Postfix via the isolated Docker `mailnet`; Postfix signs through OpenDKIM and connects to recipient MX servers over outbound TCP 25. **There is no inbound SMTP service, IMAP, mailbox or webmail.** Receiving replies/bounces requires separate design.
+This runbook describes the **send-only** mail relay in `compose.yml` and `compose.prod.yml` on Debian 13. The backend sends verification/reset messages to Postfix via the isolated Docker `mailnet`; Postfix signs through OpenDKIM and connects to recipient MX servers over outbound TCP 25. These instructions assume `MAIL_CENTER_ENABLED=false`. For hosted mailboxes, follow the [Mail Center runbook](mail-center.md) and include the mail overlay in Compose commands.
 
 ## Architecture and environment
 
@@ -31,7 +31,8 @@ These are baseline requirements for the **central WrapLink platform**; edge-agen
 | Loopback host only (production Compose) | 7080/TCP | Backend | 127.0.0.1 only |
 | Loopback host only (production Compose) | 8080/TCP | DNS Control API | 127.0.0.1 only |
 | Private Docker only | 5432/TCP | PostgreSQL | Never publish publicly |
-| Not needed inbound | 25, 465, 587, 110, 143, 993, 995 | Mail reception/submission/mailboxes | **Keep closed** |
+| Inbound | 25/TCP | Public SMTP reception | Keep closed for send-only use. Open only after Mail Center acceptance checks. |
+| Private only | 465, 587, 110, 143, 993, 995 | Submission and mailbox access | Keep closed to the internet in both modes. |
 
 No additional inbound mail port is necessary for send-only operation. Docker-published ports can bypass UFW's normal INPUT filtering; audit Docker port mappings, host firewall and VPS firewall together. For nftables-based edge routing, inspect existing chains before changing firewall rules.
 
