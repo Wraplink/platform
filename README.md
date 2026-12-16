@@ -278,3 +278,5 @@ docker compose -f compose.yml -f compose.prod.yml up -d --no-deps web
 ```
 
 Use the same project name and any additional Compose overlays as the existing deployment. Verify the public pages afterward. No other service restart is required.
+
+[Optional inbound mail and Mail Center runbook](docs/mail-center.md)

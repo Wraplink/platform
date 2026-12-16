@@ -1,0 +1,33 @@
+name: Mail Center integration
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'docker/mail*/**'
+      - 'compose*.yml'
+      - 'scripts/*mail*'
+      - '.github/workflows/mail-center.yml'
+permissions:
+  contents: read
+jobs:
+  mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: platform
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/backend
+          ref: 02c85c5cc96b9065a4a917265b1785142e316fb7
+          path: backend
+          persist-credentials: false
+      - name: Existing outbound relay
+        working-directory: platform
+        run: |
+          docker build -f docker/mail/Dockerfile -t wraplink-relay:test .
+          bash scripts/test-mail-relay.sh wraplink-relay:test
+      - name: Private SMTP, IMAP, quotas and transactional regression
+        run: bash platform/scripts/test-mail-stack.sh backend
