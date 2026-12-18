@@ -22,4 +22,11 @@ export SERVICE_PIDS="$SERVICE_PIDS $!"
 export SERVICE_PIDS="$SERVICE_PIDS $!"
 /lab/edge-agent -config /lab/edge-agent.yml >/tmp/agent.log 2>&1 &
 export SERVICE_PIDS="$SERVICE_PIDS $!"
+if [[ -x /lab/xray ]]; then
+  umask 077
+  cat >/tmp/profile.json <<EOF
+{"inbounds":[{"listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"tag":"proxy","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":1080,"users":[{"user":"fixture","pass":"$POSTGRES_PASSWORD"}]}]}}],"routing":{"domainStrategy":"AsIs","rules":[]}}
+EOF
+  /lab/xray run -c /tmp/profile.json >/dev/null 2>&1 &
+fi
 /lab/check run
