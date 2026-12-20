@@ -11,6 +11,7 @@ on:
       - compose.yml
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
+      - scripts/test-gaming-rollout.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -33,6 +34,7 @@ on:
       - compose.yml
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
+      - scripts/test-gaming-rollout.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -57,6 +59,7 @@ jobs:
           bash -n scripts/proxy-lifecycle/run.sh
           bash -n scripts/deploy.sh
           bash scripts/test-proxy-deploy-overlays.sh
+          bash scripts/test-gaming-rollout.sh
           bash -n scripts/install-proxy-certbot-hook.sh
           bash -n scripts/checkout.sh
           grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh
@@ -140,25 +143,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: 0b8290eae6a61c9308467d3150ae20cfbdba56f5
+          ref: c74f7a8a315a4494cb7e8f42746080f5f690c5ac
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-agent
-          ref: ea886bff7f6301f445e555823232cd3163468be0
+          ref: 9a9687a37ecccfffbfff99ead3e7c85253b942f6
           path: edge-agent
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/dns-control
-          ref: a2adeda8f313f92ddd3e786962f78c2ce868fbe4
+          ref: a29f3ea39cac72b7c18bfefc53c0c70bc2114c92
           path: dns-control
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: ae4347dc0ada5f88c8589fbbf685abec9b948616
+          ref: fe69dfdb9ea4ea5b074af116750bf46c7cd59a0a
           fetch-depth: 0
           path: edge-proxy
           persist-credentials: false

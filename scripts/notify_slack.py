@@ -18,7 +18,7 @@ def build_message(event, payload, repo, run_url):
         if action not in ("opened", "reopened", "closed"):
             return None
         return f"🎫 *Issue {action}* · {repo}\n<{issue.get('html_url', run_url)}|#{issue.get('number', '?')} {short(issue.get('title'))}>"
-    if event == "pull_request_target":
+    if event == "pull_request":
         pr = payload.get("pull_request", {})
         if action == "closed" and pr.get("merged"):
             action = "merged"

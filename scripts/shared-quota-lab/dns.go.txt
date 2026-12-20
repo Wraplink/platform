@@ -8,6 +8,7 @@ import (
 	mdns "github.com/miekg/dns"
 	"github.com/wraplink/dns-control/internal/agentregistry"
 	"github.com/wraplink/dns-control/internal/allocation"
+	"github.com/wraplink/dns-control/internal/backendregistry"
 	dns "github.com/wraplink/dns-control/internal/dns"
 	"github.com/wraplink/dns-control/internal/domain"
 	"github.com/wraplink/dns-control/internal/entitlement"
@@ -58,10 +59,30 @@ func main() {
 	if !ok || g.ConnectionMode != os.Getenv("WRAPLINK_LIVE_QUOTA_MODE") || g.SubscriptionID != os.Getenv("WRAPLINK_LIVE_QUOTA_SUBSCRIPTION") {
 		log.Fatal("entitlement mismatch")
 	}
-	policies, err := domain.NewClient(url, key).Fetch(ctx)
+	client := backendregistry.NewClient(url, key)
+	rules, err := domain.NewStore(nil)
 	must(err)
-	rules, err := domain.NewStore(policies.Domains)
-	must(err)
+	refresh := func(expected string) {
+		snapshot, err := client.FetchDomains(ctx)
+		must(err)
+		if snapshot.GamingStrategy != expected {
+			log.Fatalf("unexpected strategy %q", snapshot.GamingStrategy)
+		}
+		must(rules.Publish(snapshot.Domains, snapshot.ManagedBlocks, snapshot.GamingStrategy))
+	}
+	refresh("selective")
+	if g.ConnectionMode == "gaming" {
+		go func() {
+			for {
+				if _, err := os.Stat("/lab/refresh-policy"); err == nil {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			refresh("hijack_all")
+			must(os.WriteFile("/lab/strategy.ready", nil, 0600))
+		}()
+	}
 	leases := allocation.NewStore()
 	snapshot, err := (allocation.SnapshotClient{BaseURL: url, ControlKey: key}).Fetch(ctx)
 	must(err)
