@@ -3,8 +3,8 @@ name: Slack project notifications
 on:
   issues:
     types: [opened, reopened, closed]
-  pull_request_target:
-    types: [opened, reopened, closed, ready_for_review]
+  pull_request:
+    types: [opened, reopened, closed, ready_for_review, synchronize]
   workflow_run:
     workflows: ["CI", "Build", "Deploy", "Deployment"]
     types: [completed]
@@ -19,13 +19,32 @@ permissions:
   contents: read
 
 jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check PR lifecycle without a webhook
+        working-directory: scripts
+        run: |
+          python3 - <<'PYTHON'
+          from notify_slack import build_message
+          for action in ("opened", "reopened", "closed", "ready_for_review", "synchronize"):
+              msg = build_message("pull_request", {"action": action}, "test/repo", "")
+              assert (msg is None) == (action == "synchronize")
+          assert "merged" in build_message("pull_request", {"action": "closed", "pull_request": {"merged": True}}, "test/repo", "")
+          PYTHON
+
   notify:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' }}
+    if: ${{ github.event.action != 'synchronize' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
       - name: Send Slack event
         env:

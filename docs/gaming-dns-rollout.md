@@ -11,3 +11,9 @@ This procedure upgrades an existing production installation. Keep the same Compo
 For rollback restore Selective and wait for convergence. Drain traffic before reverting incompatible controllers or agents. Revert Web before Backend. Leave the additive migration in place until no readers require it. Record the configured value before any approved down migration. Preserve reservations and journals. Do not remove volumes or reset route allocations.
 
 After each central service recreation, check both its internal health and its public path through nginx. If nginx retains the old container address, validate its configuration and gracefully reload it with the same production Compose project and overlays. Do not interpret Compose startup alone as application readiness.
+
+## Policy path and troubleshooting
+
+Backend distributes gaming_dns_strategy with domain rules. DNS Control defaults to selective for a missing field and sends scoped policies plus the dynamic permission in registered heartbeats. The local Gaming dynamic capability alone grants no access. Security blocks and protection precede exact, wildcard and parent rules. Only unmatched Gaming names use the strategy. Developer and Proxy bypass that fallback.
+
+For REFUSED check grants, subscription, quota and protection first. For SERVFAIL check policy freshness, resolver health and active lease generation. An empty address set can indicate a family mismatch. For a successful lookup followed by a timeout, verify the destination protocol. TLS SNI cannot carry arbitrary UDP or non-TLS TCP. Check DNS report backlog and usage reconciliation before drawing conclusions from absent telemetry.

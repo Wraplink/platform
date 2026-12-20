@@ -27,7 +27,7 @@ Backend, DNS Control, Edge Agent and Web should emit structured error events to 
 
 ## Security and troubleshooting
 
-- `pull_request_target` runs trusted default-branch workflow code and does **not** check out or execute pull-request code. Do not add untrusted PR scripts to this job.
+- PR notifications use `pull_request` and check out the trusted base commit for delivery. Forks receive no webhook secret. Synchronization validates message formatting without sending a notification.
 - Use the narrowest channel/app permissions available and rotate compromised webhooks.
 - Missing secret: workflow skips notifications and logs a notice.
 - HTTP/network error: job fails without logging the secret URL; inspect Actions logs.
