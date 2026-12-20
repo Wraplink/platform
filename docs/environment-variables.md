@@ -427,13 +427,13 @@ Standalone services load `.env.local`; central Compose forwards the shared flag 
 
 ### Gaming DNS resolver pool
 
-Set `DNS_GAMING_EDGE_URLS` to comma-separated trusted HTTPS origins, for example `https://edge1.example.com:9092,https://edge2.example.com:9092`. Compose forwards it to DNS Control. Each origin must expose the authenticated DNS wire endpoint and share the configured `DNS_ORIGIN_AGENT_TOKEN` (minimum 32 characters). The pool is separate from the registered SNI address pool. No local DNS fallback is used for Gaming queries when the configured pool fails. Deploy compatible DNS Control, Backend and Web versions together. This does not provide arbitrary UDP forwarding.
+Set `DNS_GAMING_EDGE_URLS` to comma-separated trusted HTTPS origins, for example `https://edge1.example.com:9092,https://edge2.example.com:9092`. Compose forwards it to DNS Control. Each origin must expose the authenticated DNS wire endpoint and share the configured `DNS_ORIGIN_AGENT_TOKEN` (minimum 32 characters). The pool is separate from the registered SNI address pool. No local DNS fallback is used for Gaming queries when the configured pool fails. Follow the [staged rollout](gaming-dns-rollout.md) for Backend, Edge Agent, DNS Control and Web. This does not provide arbitrary UDP forwarding.
 
 ### Native Edge Agent HTTPS deployment
 
 With Edge Agent PR #74 or later deployed, use native `origin_dns.tls.enabled: true`, certificate and key paths, and `origin_dns.allowed_ips` with the actual DNS Control egress addresses. Mount the certificate directory read-only using the Edge Agent `docker-compose.tls.yml` overlay. Configure trusted hostname certificates and restrict TCP/9092 at the edge firewall. No Nginx is needed on standalone DNS Control or native TLS edge nodes. Existing central Platform Nginx is unchanged. See the [Edge Agent setup guide](https://github.com/Wraplink/edge-agent/blob/main/docs/new-agent-setup.md). Never send the shared token over public plaintext HTTP. For Cloudflare DNS-01 issuance, renewal and platform configuration, see [Cloudflare DNS-01 for edge origin resolvers](control-api-https.md#cloudflare-dns-01-for-edge-origin-resolvers).
 
-Both origin pools support round-robin, failover and cooldown with the multi-origin DNS Control release. Developer retains managed DNS policies; Gaming rewrites eligible domains. Gaming uses the general pool when its dedicated pool is empty.
+Both origin pools support round-robin, failover and cooldown with the multi-origin DNS Control release. Developer retains managed DNS policies; Gaming defaults to ordinary resolution for unmatched domains. The backend strategy selects dynamic SNI only for unmatched Gaming names under Hijack All. Explicit policies take precedence. EDGE_GAMING_DYNAMIC advertises capability only. No strategy environment variable is needed. Gaming uses the general pool when its dedicated pool is empty.
 
 ### Accounting rollout
 

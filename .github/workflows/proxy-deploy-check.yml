@@ -11,6 +11,7 @@ on:
       - compose.yml
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
+      - scripts/test-gaming-rollout.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -33,6 +34,7 @@ on:
       - compose.yml
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
+      - scripts/test-gaming-rollout.sh
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -57,6 +59,7 @@ jobs:
           bash -n scripts/proxy-lifecycle/run.sh
           bash -n scripts/deploy.sh
           bash scripts/test-proxy-deploy-overlays.sh
+          bash scripts/test-gaming-rollout.sh
           bash -n scripts/install-proxy-certbot-hook.sh
           bash -n scripts/checkout.sh
           grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh

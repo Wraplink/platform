@@ -4,11 +4,18 @@ cd "$(dirname "$0")/.."
 mode="${1:-dev}"
 case "$mode" in
   dev) files=(-f compose.yml -f compose.dev.yml -f compose.dns.yml) ;;
-  prod) files=(-f compose.yml -f compose.prod.yml) ;;
+  prod)
+    files=(-f compose.yml -f compose.prod.yml)
+    case "${2:-}" in
+      ""|--backend-only|--web-only) ;;
+      *) echo "Unknown production deployment target" >&2; exit 2 ;;
+    esac
+    if (( $# > 2 )); then echo "Choose one production target" >&2; exit 2; fi
+    ;;
   dns) files=(-f compose.yml -f compose.dns.yml) ;;
   edge) files=(-f compose.edge.yml) ;;
   proxy) files=(-f compose.proxy.yml) ;;
-  *) echo "Usage: bash scripts/deploy.sh [dev|prod|dns|edge|proxy [--image] [--http]]" >&2; exit 2 ;;
+  *) echo "Usage: bash scripts/deploy.sh [dev|prod [--backend-only|--web-only]|dns|edge|proxy [--image] [--http]]" >&2; exit 2 ;;
 esac
 # Resolve Compose settings without sourcing .env as shell code.
 # Export explicit build proxies for the CLI-side registry token exchange.
@@ -103,6 +110,20 @@ if [[ "$mode" == edge ]]; then
   "${compose[@]}" build edge-agent
   "${compose[@]}" run --rm --no-deps edge-agent -config /etc/edge-agent/config.yml -check-accounting
   "${compose[@]}" up -d --no-build --wait edge-agent
+  exit
+fi
+# Staged upgrades of an existing installation. Keep the backend's migration
+# dependency and avoid recreating DNS, nginx or Web before the fleet is ready.
+if [[ "$mode" == prod && "${2:-}" == --backend-only ]]; then
+  if [[ ! -s services/backend/migrations/000138_gaming_dns.up.sql ]]; then
+    echo "Backend checkout lacks migration 000138. Update services/backend first." >&2
+    exit 1
+  fi
+  "${compose[@]}" up -d --build backend
+  exit
+fi
+if [[ "$mode" == prod && "${2:-}" == --web-only ]]; then
+  "${compose[@]}" up -d --build --no-deps web
   exit
 fi
 if [[ "$mode" == prod ]]; then
