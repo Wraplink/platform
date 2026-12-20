@@ -77,9 +77,12 @@ The first four disable Proxy, use a test origin for dynamic Gaming resolution
 or an explicit Developer mapping, echo the ClientHello and compare both
 directions to PostgreSQL. Replaying settlements must leave usage and activity unchanged. IPv6 tests skip the IPv4 legacy drain. Client namespaces query the DNS Control handler over UDP. The handler
 fetches Backend policy, entitlement and shared allocation snapshots. Normal
-answers bypass accounting. Developer uses DNS for its route destination.
-Gaming selects dynamic SNI by design, so its independent TCP/UDP check
-targets the route address explicitly. The harness supplies upstream answers,
+answers bypass accounting. Developer and Gaming both resolve the TCP/UDP route through DNS.
+Gaming first verifies that the default Selective strategy returns the direct
+address for an unmatched name. It then changes the disposable database to
+Hijack All and refreshes the snapshot. Only the unmatched address changes
+to dynamic SNI. The route and Normal answers stay fixed. Use migration
+000138 and the service versions pinned in the shared-quota workflow. The harness supplies upstream answers,
 agent diagnostics, grants, test origins and active leases. It requires the
 dns-control checkout alongside the other repos. The combined run checks concurrent Proxy
 and edge consumption, restart recovery, rollback and lost counter fencing.

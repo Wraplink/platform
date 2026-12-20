@@ -347,13 +347,20 @@ try:
         def resolve(name):
             return docker("exec",sni_name,"ip","netns","exec","usage-client","/quota-dns",name).strip()
         assert resolve("direct.test")==direct_ip
+        assert resolve(route_agent+".test")==edge_ip
+        if edge_mode=="gaming":
+            # Only the disposable loopback lab database is used here.
+            assert resolve("echo.test")==direct_ip
+            sql("UPDATE network_domain_policy_revision SET gaming_dns_strategy='hijack_all',revision=revision+1 WHERE singleton")
+            (root/"refresh-policy").touch()
+            wait(lambda:ready("strategy"))
+            assert resolve("direct.test")==direct_ip
         resolved=resolve("echo.test")
         assert resolved==sni_ip, resolved
         sni_target=host(resolved)
-        if edge_mode=="developer":
-            routed=resolve(route_agent+".test")
-            assert routed==edge_ip,routed
-            route_target=host(routed)
+        routed=resolve(route_agent+".test")
+        assert routed==edge_ip,routed
+        route_target=host(routed)
         # Direct DNS must reach the echo server without opening a new hold.
         before=sql(f"SELECT count(*) FROM proxy_usage_reservations WHERE subscription_id='{sub}'")
         docker("exec",sni_name,"ip","netns","exec","usage-client","/probe","sni",host(resolve("direct.test"))+":9443","/lab/client-hello","echo")
@@ -563,6 +570,8 @@ finally:
     failed = sys.exc_info()[0] not in (None, SystemExit)
     if "entitlement" in locals():
         sql(f"UPDATE network_entitlements SET status='revoked', revoked_at=now() WHERE id='{entitlement}'")
+    if (root/"refresh-policy").exists():
+        sql("UPDATE network_domain_policy_revision SET gaming_dns_strategy='selective',revision=revision+1 WHERE singleton")
     if locals().get("dns_seeded"):
         sql(f"DELETE FROM network_allocations WHERE agent_id='{sni_agent}'; DELETE FROM network_domain_policies WHERE domain IN ('echo.test','direct.test');")
     if "route_agent" in locals():
