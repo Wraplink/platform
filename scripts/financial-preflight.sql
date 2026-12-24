@@ -5,7 +5,7 @@ BEGIN
  IF (SELECT count(*) FROM financial_settings)<>1 OR EXISTS(
    SELECT FROM financial_settings WHERE multicurrency OR tax_enabled OR fees_enabled
  ) THEN RAISE EXCEPTION 'initial rollout requires all finance switches off'; END IF;
- IF to_regclass('financial_report') IS NULL OR to_regclass('financial_plan_prices') IS NULL THEN
+ IF to_regclass('financial_reservation') IS NULL OR to_regclass('financial_settlement') IS NULL OR to_regclass('financial_report') IS NULL OR to_regclass('financial_plan_prices') IS NULL THEN
   RAISE EXCEPTION 'financial migrations incomplete';
  END IF;
 END $$;
