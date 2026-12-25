@@ -11,6 +11,7 @@ INSERT INTO financial_settings VALUES(false,false,false);
 CREATE TABLE financial_plan_prices(id int);
 CREATE TABLE financial_report(id int);
 CREATE TABLE financial_settlement(id int);
+CREATE TABLE financial_preference(id int);
 CREATE TABLE financial_reservation(id int);
 CREATE TABLE payments(currency text,status text,amount_minor bigint);
 CREATE TABLE user_subscriptions(id int,currency text,status text,price_minor bigint);
