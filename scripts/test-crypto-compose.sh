@@ -16,8 +16,10 @@ check() {
 import json,sys
 cfg=json.load(sys.stdin)
 backend=cfg["services"]["backend"]
-assert backend["environment"]["WRAPLINK_CRYPTO_ENABLED"]=="false"
-if sys.argv[1]=="overlay":
+env=backend["environment"]
+assert env["WRAPLINK_CRYPTO_ENABLED"]==("true" if sys.argv[1]=="enabled" else "false")
+assert not any(env.get(k) for k in ("BTCPAY_API_FILE","BTCPAY_WEBHOOK_FILE","BTCPAY_API_KEY","BTCPAY_WEBHOOK_SECRET"))
+if sys.argv[1]!="base":
     assert {s["source"] for s in backend["secrets"]} >= {"btcpay_api","btcpay_webhook"}
     for key in ("btcpay_api","btcpay_webhook"):
         assert cfg["secrets"][key]["file"].endswith("/"+key.split("_")[1])
@@ -28,6 +30,8 @@ cat >>.env <<ENV
 
 BTCPAY_URL=https://gateway.invalid
 BTCPAY_STORE=fixture
+BTCPAY_API_KEY=unused-test-sentinel
+BTCPAY_WEBHOOK_SECRET=unused-test-sentinel
 TRON_RECEIVING_ADDRESSES=fixture
 BTCPAY_API_FILE=$tmp/api
 BTCPAY_WEBHOOK_FILE=$tmp/webhook
@@ -38,3 +42,6 @@ if compose -f compose.crypto.yml config --quiet 2>/dev/null; then
 fi
 echo TRON_RPC_URL=https://node.invalid >>.env
 compose -f compose.crypto.yml config --format json | check overlay
+echo WRAPLINK_CRYPTO_ENABLED=true >>.env
+compose config --format json | check base
+compose -f compose.crypto.yml config --format json | check enabled
