@@ -2,11 +2,15 @@
 
 These commands are for operator review. Deployment, production probes, activation and rollback each require approval. Use Bash from the Platform root on the appropriate host. Do not run a full-stack update.
 
-- [ ] Confirm all PR checks on the final SHAs. Integrate Backend #161 into #159 as a reviewed stack, then that stack into main, then #162. Follow with Agent #88, DNS Control #72, Web #183 and Platform #91. Keep payment switches off. No Proxy release.
+- [ ] Confirm all PR checks on the final SHAs. Backend #159 and Web #180 are already on main. Confirm Crypto #161 is reviewed against Backend main with the README resolution below, then integrate 148 before #162. Do not release 149 while 148 is missing. Follow with Agent #88, DNS Control #72, Web #183 and Platform #91. Keep payment switches off. No Proxy release.
 - [ ] Compare every installed migration with the deployed artifact. Stop on a dirty ledger, unknown draft schema or checksum drift. Follow [backup, restore and verification](edge-acceptance.md#source-and-database-gates) first. Confirm restore success, WAL recovery point, escrowed secrets, persistent volumes and journal offsets.
 - [ ] Record all existing image IDs and immutable rollback tags on each host. Use existing project names and overlays. Ensure no other writer deploys or migrates during the window. Drain or redirect traffic before recreating each instance. A single replica requires a maintenance window.
-- [ ] Review [migration allocation](https://github.com/Wraplink/backend/blob/feature/session-edge-affinity/docs/migration-allocation.md). Require clean 139 with Factory Reset before the combined upgrade, or a separately verified matching intermediate version. Do not skip 140–148.
+- [ ] Review [migration allocation](https://github.com/Wraplink/backend/blob/feature/session-edge-affinity/docs/migration-allocation.md). Require a clean verified baseline including Factory Reset at 139. Main b8df5e0 now includes Finance through 147. Match installed SQL hashes before any upgrade. Do not skip 140–148.
 - [ ] Verify agents, leases, quota, session and DNS snapshots, read-only probes, both address families and application acceptance before activation.
+
+## Crypto dependency on current main
+
+At review time Backend #161 still targeted the Finance branch. Do not merge into that obsolete base. The release owner must approve the crypto change independently against main. In an isolated integration of b8df5e0 and df8a712 the only conflict was the README. Preserve the Factory Reset instructions from main and the Crypto checkout API link from the crypto branch. Check the resulting README diff against main for additions only. Compare every SQL digest with the reviewed inventory. The isolated integration followed by #162 produced the same code and SQL as the tested combined release. Recheck this on the actual approved commits and require CI against the new base. Never use a version override to bridge a missing dependency.
 
 ## Configuration
 

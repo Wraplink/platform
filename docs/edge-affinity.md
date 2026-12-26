@@ -8,7 +8,7 @@ When enabled, DNS Control authenticates the source through its entitlement snaps
 
 ## Merge and release gates
 
-1. Run `bash scripts/check-edge-release.sh` from the combined Backend release checkout. Use Finance #159 (140–147) with its dependent #161 (148) integrated as a stack after Factory Reset (139), followed by affinity (149). Both source orders are testable. Never migrate an incomplete checkout. See [acceptance and backup commands](edge-acceptance.md).
+1. Run `bash scripts/check-edge-release.sh` from the combined Backend release checkout. Main now includes Factory Reset (139) and Finance #159 (140–147). Verify Crypto #161 (148) against main before affinity (149). Both source orders are testable. Never migrate an incomplete checkout. See [acceptance and backup commands](edge-acceptance.md).
 2. Merge Backend, edge-agent, DNS Control, Web and Platform in that order after CI and review. No edge-proxy release is required. Back up PostgreSQL and capture policy revision, agent inventory, route generations, outstanding holds, usage journal offsets and current TTLs.
 3. Apply migration 149, verify a clean version and confirm edge_settings.enabled is false. Start the compatible Backend. Check authenticated domain and agent snapshots and audit access. No new runtime environment variable is needed.
 4. Upgrade agents and check listener-supported v4/v6 addresses, SNI capacity and live authenticated registrations. Follow [shared allocation migration](shared-allocations-migration.md) if needed. Verify WRAPLINK_SHARED_ALLOCATIONS_ENABLED on Backend, agents and controllers and WRAPLINK_BACKEND_AGENT_SNAPSHOT_ENABLED on controllers. Keep existing TLS, control keys, per-agent credentials, allowlists, origin tokens, accounting and persistent volumes.

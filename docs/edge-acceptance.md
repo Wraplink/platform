@@ -2,9 +2,9 @@
 
 ## Source and database gates
 
-Use Backend main a3abd3e or its reviewed successor. Assemble Finance #159 with dependent #161 on the finance side before integrating with main. The finance snapshot a6f48bd reserves 139 for Factory Reset. It combines the catalog with pricing in 140. Crypto df8a712 supplies 148. The assembled stack and affinity produce identical SQL in either Git order. Applying #161 separately after integrating the other branches can produce a README conflict. Retain both the Factory Reset and affinity sections. No payment activation is required. Obtain approval for the payment code independently.
+Backend main b8df5e0 includes Finance #159. Verify dependent #161 against this base before integrating affinity. The finance snapshot a6f48bd reserves 139 for Factory Reset. It combines the catalog with pricing in 140. Crypto df8a712 supplies 148. The assembled stack and affinity produce identical SQL in either Git order. Applying #161 separately after integrating the other branches can produce a README conflict. Retain Factory Reset, the crypto link and the affinity section. No payment activation is required. Obtain approval for the payment code independently.
 
-Preferred source order after review is the assembled finance stack, Backend #162, Agent #88, DNS #72, Web #183, Platform #91. If affinity lands first, hold all automated deployments until the release tree is complete. Check the actual release artifact and any later upstream edits again. Do not deploy a checkout with 149 but missing 140–148. A version ledger cannot fill those gaps later.
+Preferred source order after review is Crypto #161 against current main, Backend #162, Agent #88, DNS #72, Web #183, Platform #91. If affinity lands first, hold all automated deployments until the release tree is complete. Check the actual release artifact and any later upstream edits again. Do not deploy a checkout with 149 but missing 140–148. A version ledger cannot fill those gaps later.
 
 Use a secure operator host with PostgreSQL 17 tools, protected libpq service definitions for source and an empty isolated restore database, and encrypted backup storage. Never use a shared database as the restore target. Run in Bash after authorization. Save the deployed SQL hashes separately from the release manifest.
 
