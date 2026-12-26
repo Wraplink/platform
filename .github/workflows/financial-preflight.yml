@@ -12,6 +12,10 @@ on:
   pull_request:
     paths:
       - 'scripts/*financial*'
+      - 'scripts/test-crypto-compose.sh'
+      - 'compose.crypto.yml'
+      - 'compose.yml'
+      - '.env.example'
       - '.github/workflows/financial-preflight.yml'
 permissions:
   contents: read
@@ -29,6 +33,7 @@ jobs:
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      - run: bash scripts/test-crypto-compose.sh
       - run: bash scripts/test-financial-preflight.sh
         env:
           FINANCE_TEST_DATABASE_URL: postgres://postgres:local_test@localhost:5432/wraplink_preflight
