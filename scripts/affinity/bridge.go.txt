@@ -1,0 +1,95 @@
+package dnsregistry
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	process "os/exec"
+
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestAffinityBridge(t *testing.T) {
+	t.Setenv("WRAPLINK_SHARED_ALLOCATIONS_ENABLED", "true")
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires disposable migrated database")
+	}
+	ctx := t.Context()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := NewStore()
+	store.Upsert("controller", "test", []string{"192.0.2.1"})
+	h := NewHandler(store, "key", time.Minute, db)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now().UTC().Add(-time.Minute)
+	id := uuid.New()
+	ip := fmt.Sprintf("198.18.%d.%d", id[0], id[1])
+	exec("INSERT INTO users(id,email,full_name,account_status) VALUES($1,$2,'test','active')", id, id.String()+"@example.invalid")
+	defer db.Exec(context.Background(), "DELETE FROM users WHERE id=$1", id)
+	exec("INSERT INTO plans(id,code,name,price_minor,currency,duration_days,data_limit_bytes) VALUES($1,$2,'test',0,'USD',1,1024)", id, id.String())
+	defer db.Exec(context.Background(), "DELETE FROM plans WHERE id=$1", id)
+	exec("INSERT INTO user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes,status,starts_at,expires_at) VALUES($1,$1,$1,$2,'test',0,'USD',1,1024,'active',$3,now()+interval '1 day')", id, id.String(), start)
+	defer db.Exec(context.Background(), "DELETE FROM user_subscriptions WHERE id=$1", id)
+	exec("INSERT INTO network_entitlements(id,user_id,subscription_id,client_ip,status,activated_at,last_activity_at) VALUES($1,$1,$1,$2,'active',$3,$3)", id, ip, start)
+	agents := []string{"a", "b"}
+	for i, a := range agents {
+		exec(`INSERT INTO network_agent_health(id,sni_capacity,diagnostics) VALUES($1,10,'{"sni_enabled":true,"gaming_dynamic_enabled":true}')`, a)
+		defer db.Exec(context.Background(), "DELETE FROM network_agent_health WHERE id=$1", a)
+		exec(`INSERT INTO network_allocations(id,domain,type,state,agent_id,address,address_ipv6,revision,expires_at)
+ VALUES(gen_random_uuid(),'test.invalid','sni','active',$1,$2::inet,$3::inet,1,now()+interval '1 minute')`, a, fmt.Sprintf("11.1.1.%d", i+1), fmt.Sprintf("2600:abcd::%d", i+1))
+		defer db.Exec(context.Background(), "DELETE FROM network_allocations WHERE agent_id=$1 AND domain='test.invalid'", a)
+	}
+	var rev int64
+	var original []byte
+	if err := db.QueryRow(ctx, "SELECT revision,edge_settings FROM network_domain_policy_revision WHERE singleton").Scan(&rev, &original); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(context.Background(), "UPDATE network_domain_policy_revision SET revision=revision+1,edge_settings=$1 WHERE singleton", original)
+	exec(`UPDATE network_domain_policy_revision SET revision=revision+1,edge_settings=jsonb_set(edge_settings,'{enabled}','true') WHERE singleton`)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/internal/network/edge-selection", h.SelectEdge)
+	mux.HandleFunc("GET /api/v1/internal/network/domains", h.SnapshotPolicies)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	run := func(want string) string {
+		cmd := process.CommandContext(ctx, os.Getenv("WIRE_TEST"), "-test.run=^TestAffinityWire$")
+		cmd.Env = append(os.Environ(), "CONTROL_URL="+server.URL, "GRANT="+id.String(), "CLIENT_IP="+ip, "WANT="+want)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, output)
+		}
+		var selected string
+		if err := db.QueryRow(ctx, "SELECT agent_id FROM network_edge_affinity WHERE entitlement_id=$1", id).Scan(&selected); err != nil {
+			t.Fatal(err)
+		}
+		return selected
+	}
+	first := run("")
+	if run(first) != first {
+		t.Fatal("restart moved session")
+	}
+	exec("UPDATE network_agent_health SET status='offline' WHERE id=$1", first)
+	next := run("")
+	if next == first {
+		t.Fatal("no failover")
+	}
+	exec("UPDATE network_agent_health SET status='online' WHERE id=$1", first)
+	if run(next) != next {
+		t.Fatal("unexpected failback")
+	}
+}

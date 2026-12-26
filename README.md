@@ -286,3 +286,5 @@ Use the same project name and any additional Compose overlays as the existing de
 ## Gaming DNS staged upgrade
 
 For an existing installation, follow [the migration 000138 runbook](docs/gaming-dns-rollout.md). Use the separate backend and Web targets during this upgrade. A full production start can also recreate Web and, with DoT configured, DNS Control.
+
+See [session edge affinity](docs/edge-affinity.md) for deployment gates, migration ordering, rollback and live acceptance.
