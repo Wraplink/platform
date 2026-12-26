@@ -1,5 +1,14 @@
 name: Financial upgrade checks
 on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/*financial*"
+      - "scripts/test-crypto-compose.sh"
+      - "compose.crypto.yml"
+      - "compose.yml"
+      - ".env.example"
+      - ".github/workflows/financial-preflight.yml"
   pull_request:
     paths:
       - 'scripts/*financial*'
