@@ -5,6 +5,14 @@ BEGIN
  IF (SELECT count(*) FROM financial_settings)<>1 OR EXISTS(
    SELECT FROM financial_settings WHERE multicurrency OR tax_enabled OR fees_enabled
  ) THEN RAISE EXCEPTION 'initial rollout requires all finance switches off'; END IF;
+ IF NOT EXISTS(SELECT FROM payment_method_settings WHERE method='crypto' AND enabled IS FALSE) THEN
+  RAISE EXCEPTION 'initial rollout requires disabled crypto payment method';
+ END IF;
+ IF to_regclass('crypto_settings') IS NOT NULL THEN
+  IF (SELECT count(*) FROM crypto_settings)<>1 OR EXISTS(SELECT FROM crypto_settings WHERE policy->'Enabled' IS DISTINCT FROM 'false'::jsonb) THEN
+   RAISE EXCEPTION 'initial rollout requires disabled crypto policy';
+  END IF;
+ END IF;
  IF to_regclass('financial_preference') IS NULL OR to_regclass('financial_reservation') IS NULL OR to_regclass('financial_settlement') IS NULL OR to_regclass('financial_report') IS NULL OR to_regclass('financial_plan_prices') IS NULL THEN
   RAISE EXCEPTION 'financial migrations incomplete';
  END IF;
