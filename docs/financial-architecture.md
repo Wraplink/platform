@@ -25,3 +25,9 @@ A new payment adapter must specify currency, scaling, minimum, maximum, independ
 ## Release gates
 
 Check that services/backend and services/web actually point at the reviewed commits. These directories are independent checkouts, not the top-level Backend and Web feature branches. Do not start migration from an older checkout. Confirm the restore contains the correct schema_migrations version and no dirty flag before moving forward. Verify 144 by applying through 143, capturing the inventory, applying 144, rolling it back on the disposable copy and applying it again. Compare every inventory before continuing to 147. After a successful rehearsal, archive the private comparison and review discrepancies with finance. A passing synthetic CI test is not a production restore verification.
+
+## Migration numbering and draft databases
+
+Backend main uses 139 for the factory reset audit. The financial catalog and pricing now share 140. Verify that the release checkout includes 000139_factory_reset and exactly one up/down pair per version through 147. A checkout missing 139 is unsuitable for upgrading an installation already at 139.
+
+If an earlier draft installed the financial catalog at 139, stop before running migrations. Compare the schema and version history with a backup. Rebuild only disposable fixtures. Retained installations need an individually reviewed recovery plan. Never force a version, rerun catalog creation over populated tables or remove audit records to pass a down migration.
