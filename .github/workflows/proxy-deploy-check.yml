@@ -12,6 +12,7 @@ on:
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
       - scripts/test-gaming-rollout.sh
+      - scripts/affinity/**
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -35,6 +36,7 @@ on:
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
       - scripts/test-gaming-rollout.sh
+      - scripts/affinity/**
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -60,6 +62,7 @@ jobs:
           bash -n scripts/deploy.sh
           bash scripts/test-proxy-deploy-overlays.sh
           bash scripts/test-gaming-rollout.sh
+          python3 -m unittest discover -s scripts/affinity
           bash -n scripts/install-proxy-certbot-hook.sh
           bash -n scripts/checkout.sh
           grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh
