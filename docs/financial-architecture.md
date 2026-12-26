@@ -1,6 +1,6 @@
 # WrapLink financial architecture
 
-The release requires Backend migrations 139–147. Merge Backend, Web and Platform in that order after approval. Platform runs migrations from its separate services/backend checkout. Verify both service revisions before deployment.
+The release requires Backend migrations 140–147. Merge Backend, Web and Platform in that order after approval. Platform runs migrations from its separate services/backend checkout. Verify both service revisions before deployment.
 
 Plan prices, subscription snapshots, payments and wallet balances use integer minor units with currency codes. Preserve historical amounts and verify bank units independently. The wallet card flow uses whole IRR. Never infer a Toman conversion from a currency label alone.
 
@@ -14,7 +14,7 @@ This read-only check rejects missing views and enabled switches. Compare its cur
 
 ## Rollout and recovery
 
-1. Merge Backend, Web, Platform in order after approval. Verify the exact Backend checkout mounted by the compose migrate service contains migrations 139 through 147. No automatic exchange-rate service, key or payment worker is needed. Leave ISP and crypto disabled. The database holds all switches.
+1. Merge Backend, Web, Platform in order after approval. Verify the exact Backend checkout mounted by the compose migrate service contains migrations 140 through 147. No automatic exchange-rate service, key or payment worker is needed. Leave ISP and crypto disabled. The database holds all switches.
 2. Before maintenance, restore a recent backup to an isolated environment with mail, external integrations and user traffic disabled. Verify the restore first. Set TEST_DATABASE_URL to this copy only. Run `psql -Xq "$TEST_DATABASE_URL" -f scripts/financial-inventory.sql > before.csv`. The output contains aggregate financial information and must remain private.
 3. Apply the standard Backend migration runner on the copy, repeat the inventory into after.csv and run `diff -u before.csv after.csv`. Stop on any difference. Verify preflight, card receipt review, wallet history, renewal and a disabled-switch quote. Confirm legacy units from bank statements. The old wallet uses whole IRR, but that does not establish historical plan currencies.
 4. After the approved deployment, enable only verified payment currency pairs, then enable each switch independently. Configure a base, a default, card support and at least one active destination card first. Check one complete staging lifecycle including refund recording. Repeat inventory and reconcile by currency before rollout.
