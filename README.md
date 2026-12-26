@@ -285,7 +285,7 @@ Use the same project name and any additional Compose overlays as the existing de
 
 ## Session edge affinity
 
-See [the release gates](docs/edge-affinity.md) and [acceptance commands](docs/edge-acceptance.md).
+See [the deployment checklist](docs/edge-release.md), [the release gates](docs/edge-affinity.md) and [acceptance commands](docs/edge-acceptance.md).
 
 ## Gaming DNS staged upgrade
 
