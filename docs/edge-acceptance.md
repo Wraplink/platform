@@ -2,9 +2,9 @@
 
 ## Source and database gates
 
-Backend main b8df5e0 includes Finance #159. Verify dependent #161 against this base before integrating affinity. The finance snapshot a6f48bd reserves 139 for Factory Reset. It combines the catalog with pricing in 140. Crypto df8a712 supplies 148. The assembled stack and affinity produce identical SQL in either Git order. Applying #161 separately after integrating the other branches can produce a README conflict. Retain Factory Reset, the crypto link and the affinity section. No payment activation is required. Obtain approval for the payment code independently.
+The reviewed Backend release 54f3ffe includes Factory Reset at 139, Finance #159 at 140–147, Crypto #161 at 148 and affinity #162 at 149. The combined release passed the checksum preflight. Both source integration orders produced tree be2bfa67fb81a8aa2b9d878dbd546ad47eba96b2. Database execution always follows increasing version order. Installing the schema does not authorize payment or affinity activation.
 
-Preferred source order after review is Crypto #161 against current main, Backend #162, Agent #88, DNS #72, Web #183, Platform #91. If affinity lands first, hold all automated deployments until the release tree is complete. Check the actual release artifact and any later upstream edits again. Do not deploy a checkout with 149 but missing 140–148. A version ledger cannot fill those gaps later.
+Compare the actual release artifact against the reviewed inventory. Never install 149 while missing 140–148. A version ledger cannot fill those gaps later. For a restored copy at 147, verify 148 then 149 and rehearse rollback on synthetic, unused data only. Never run financial down scripts against retained records.
 
 Use a secure operator host with PostgreSQL 17 tools, protected libpq service definitions for source and an empty isolated restore database, and encrypted backup storage. Never use a shared database as the restore target. Run in Bash after authorization. Save the deployed SQL hashes separately from the release manifest.
 

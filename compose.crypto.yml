@@ -1,0 +1,17 @@
+# Optional overlay. Supply secrets from a protected directory outside the checkout.
+services:
+  backend:
+    environment:
+      WRAPLINK_CRYPTO_ENABLED: ${WRAPLINK_CRYPTO_ENABLED:-false}
+      BTCPAY_URL: ${BTCPAY_URL:?set HTTPS Greenfield origin}
+      BTCPAY_STORE: ${BTCPAY_STORE:?set store ID}
+      TRON_RPC_URL: ${TRON_RPC_URL:?set HTTPS private TRON RPC endpoint}
+      TRON_RECEIVING_ADDRESSES: ${TRON_RECEIVING_ADDRESSES:?set public TRON address allowlist}
+    secrets:
+      - btcpay_api
+      - btcpay_webhook
+secrets:
+  btcpay_api:
+    file: ${BTCPAY_API_FILE:?set gateway credential file}
+  btcpay_webhook:
+    file: ${BTCPAY_WEBHOOK_FILE:?set webhook credential file}

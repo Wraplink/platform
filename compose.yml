@@ -41,6 +41,12 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      WRAPLINK_CRYPTO_ENABLED: "false"
+      # Host paths and inline credentials must never be inherited from env_file.
+      BTCPAY_API_FILE: ""
+      BTCPAY_WEBHOOK_FILE: ""
+      BTCPAY_API_KEY: ""
+      BTCPAY_WEBHOOK_SECRET: ""
       WRAPLINK_HOLD_ALERT_AGE: ${WRAPLINK_HOLD_ALERT_AGE:-15m}
       WRAPLINK_HOLD_ALERT_COUNT: ${WRAPLINK_HOLD_ALERT_COUNT:-10}
       WRAPLINK_SHARED_ALLOCATIONS_ENABLED: ${WRAPLINK_SHARED_ALLOCATIONS_ENABLED:-false}
