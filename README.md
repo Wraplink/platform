@@ -283,6 +283,10 @@ docker compose -f compose.yml -f compose.prod.yml up -d --no-deps web
 
 Use the same project name and any additional Compose overlays as the existing deployment. Verify the public pages afterward. No other service restart is required.
 
+## Session edge affinity
+
+See [the deployment checklist](docs/edge-release.md), [the release gates](docs/edge-affinity.md) and [acceptance commands](docs/edge-acceptance.md).
+
 ## Gaming DNS staged upgrade
 
 For an existing installation, follow [the migration 000138 runbook](docs/gaming-dns-rollout.md). Use the separate backend and Web targets during this upgrade. A full production start can also recreate Web and, with DoT configured, DNS Control.
