@@ -1,6 +1,8 @@
 # Finance and cryptocurrency release — production upgrade and recovery
 
-**Assessment (2026-12-27): NO-GO for production.** The six finance/crypto PRs and cancellation safeguard #163 are merged; repository CI evidence is recorded below. The owner authorized isolated backup/restore/migration rehearsal only, not production deployment, changes to production PostgreSQL, cryptocurrency activation or transfers. The owner confirmed that there is no sanitized production archive yet. No production session, dump, deployment, restore, image build or payment-provider connection was executed for this assessment. Run individual blocks, not the entire document.
+See the [secure database rehearsal toolkit](financial-rehearsal.md) for inspection, backup, sanitization and offline recovery tests.
+
+**Assessment (2026-12-27): NO-GO for production.** The six finance/crypto PRs and cancellation safeguard #163 are merged; repository CI evidence is recorded below. The owner authorized isolated backup/restore/migration rehearsal only, not production deployment, changes to production PostgreSQL, cryptocurrency activation or transfers. The owner confirmed that there is no sanitized production archive yet. Only synthetic data has been exercised locally. Run individual blocks, not the entire document.
 
 ## 1. Release evidence
 
@@ -9,7 +11,7 @@ Release source is **main**. The following are observed GitHub main revisions and
 | Repo | Observed main revision | Main CI |
 |---|---|---|
 | Backend | 76508291c7d3e088645ab4bba2a8f52d89a10033 | [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed |
-| Web | 60861301662c52e3c26d4832b6b28e341b43719b | [51972092229](https://github.com/WrapLink/web/actions/runs/51972092229) passed |
+| Web | 632ab393baa8982c8e4f0944a1d32c123f383026 | [52120656126](https://github.com/WrapLink/web/actions/runs/52120656126) check before release |
 | Platform | 9ebf54c98ffe9d956db539ac023d174f158c5632 | [Finance](https://github.com/WrapLink/platform/actions/runs/51972986194), [DoT](https://github.com/WrapLink/platform/actions/runs/51972986200), [Proxy](https://github.com/WrapLink/platform/actions/runs/51972986201) passed |
 | DNS Control | cd12143cb144ca50711567174c288a134157d1d9 | [51412891920](https://github.com/WrapLink/dns-control/actions/runs/51412891920) passed |
 | Edge Agent | 58ca395971ba1b35bfd708f12619f5e35e58bd43 | [51973278900](https://github.com/WrapLink/edge-agent/actions/runs/51973278900) passed |
@@ -17,11 +19,11 @@ Release source is **main**. The following are observed GitHub main revisions and
 
 Confirmed merged: Backend [#159](https://github.com/WrapLink/backend/pull/159), [#161](https://github.com/WrapLink/backend/pull/161), Web [#180](https://github.com/WrapLink/web/pull/180), [#184](https://github.com/WrapLink/web/pull/184), Platform [#88](https://github.com/WrapLink/platform/pull/88), [#90](https://github.com/WrapLink/platform/pull/90).
 
-Backend main also contains [#162](https://github.com/WrapLink/backend/pull/162) (edge affinity, migration 149), and Edge Agent [#88](https://github.com/WrapLink/edge-agent/pull/88) is merged. DNS Control [#72](https://github.com/WrapLink/dns-control/pull/72), Web [#183](https://github.com/WrapLink/web/pull/183), and Platform [#91](https://github.com/WrapLink/platform/pull/91) remain open. Keep affinity off, preserve allocation and Gaming DNS strategy, and do not assume an enabled mixed-version fleet is compatible.
+Backend main also contains [#162](https://github.com/WrapLink/backend/pull/162) (edge affinity, migration 149), and Edge Agent [#88](https://github.com/WrapLink/edge-agent/pull/88) is merged. DNS Control [#72](https://github.com/WrapLink/dns-control/pull/72), and Platform [#91](https://github.com/WrapLink/platform/pull/91) remain open. Keep affinity off, preserve allocation and Gaming DNS strategy, and do not assume an enabled mixed-version fleet is compatible.
 
 Backend [#163](https://github.com/WrapLink/backend/pull/163) was merged after separate owner approval. It locks the pending subscription before checking outstanding crypto invoices and card receipts, refuses cancellation while an invoice can still settle, and adds tests for pending/disputed/expired and repeated cancellation, partial/full refunds and refund audit events. [PR CI 51973063025](https://github.com/WrapLink/backend/actions/runs/51973063025) passed against the then-current main, including the combined PostgreSQL 17 migration rehearsal through 149 and mocked crypto checkout. All 207 migration SQL files and the checksum manifest are byte-identical across the merge by Git blob identity; the target is still 149. Refresh application/staging tests before activation; no provider qualification or production deployment is authorized.
 
-Post-merge Backend main CI [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed: disposable PostgreSQL 17 migration through 149, legacy finance upgrade/rollback/replay/refund race, legacy checkout/concurrent manual review, financial records, Go tests/vet and the mocked crypto checkout (including #163 cancellation/refund audit cases). Web ran 209 Chromium/WebKit tests, including finance/crypto specs and Persian reconciliation. Platform verified disabled crypto Compose defaults, finance preflight failure cases, DoT/Proxy overlays and shared-quota/lifecycle integration. DNS Control Go/race/vet, Edge Agent forwarding/quotas/lifecycle and Edge Proxy race/build/overlay checks passed independently. These do not verify the installed fleet or retained production data. This task's workspace has no Docker or PostgreSQL clients, no approved sanitized database and no production connection. The new script was syntax- and guard-checked only; application image digests, actual migrations, restores, and application rollback on production-derived data remain unverified.
+Post-merge Backend main CI [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed: disposable PostgreSQL 17 migration through 149, legacy finance upgrade/rollback/replay/refund race, legacy checkout/concurrent manual review, financial records, Go tests/vet and the mocked crypto checkout (including #163 cancellation/refund audit cases). The prior Web run covered 209 Chromium/WebKit tests, including finance/crypto specs and Persian reconciliation. Platform verified disabled crypto Compose defaults, finance preflight failure cases, DoT/Proxy overlays and shared-quota/lifecycle integration. DNS Control Go/race/vet, Edge Agent forwarding/quotas/lifecycle and Edge Proxy race/build/overlay checks passed independently. These do not verify the installed fleet or retained production data. Synthetic migration and application recovery checks passed locally. Production-derived tests and exact production images remain outstanding.
 
 ## 2. Migration inventory
 
@@ -169,13 +171,13 @@ if [[ ! -f "$REHEARSAL" ]]; then
   git worktree add --detach ../platform-rehearsal-tools FETCH_HEAD
   REHEARSAL="$(realpath ../platform-rehearsal-tools/scripts/rehearse-financial-database.sh)"
 fi
-WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPROVED=YES \
+WRAPLINK_DISCARD_LAB=YES WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPROVED=YES \
   bash "$REHEARSAL" "$PWD/services/backend" "$DUMP" "$HASH" "$EVIDENCE"
 ~~~
 
 The script verifies archive hash, PostgreSQL 17, clean version (138–149), dependency objects and disabled legacy crypto method; refuses a running standard production Compose project on the chosen daemon; creates a uniquely named internal Docker network, fresh PostgreSQL and no published ports. It captures row counts and SHA-256 of ordered canonical representations of **all original public tables** except schema_migrations, projecting only original columns (149 adds columns), plus aggregate finance inventory. It applies each pending migration using the standard migrate image with timing, rehearses 144 down/up only if reached from pre-144, requires no historical data changes, all constraints validated/indexes ready, disabled feature flags and clean schema 149. It restores old and upgraded dumps into separate fresh DBs and compares the appropriate fingerprints. It removes only its own container/volume/network and does not start application services. Earlier or dirty schema, invalid objects, mismatch, any data difference or error is a stop condition. Never bypass guards or force migration state.
 
-Accept only result.txt PASS, matching original/restored fingerprints, empty legacy-rows.diff, financial-inventory.diff, rollback.diff, upgraded-restore.diff and 144-replay.diff where applicable, valid constraints/indexes, dump hashes, database image IDs and actual timing. Manually compare source statements and expected original amounts in a protected environment. Review sequence values, schema/roles/ACLs and custom constraints separately; the script restores with --no-owner --no-acl into the lab role. A logical restore is not PITR. These checks prove the database-only rehearsal, not app rollback or the deployed fleet. The script has not been executed with Docker here.
+Accept only result.txt PASS, matching original/restored fingerprints, empty legacy-rows.diff, financial-inventory.diff, rollback.diff, upgraded-restore.diff and 144-replay.diff where applicable, valid constraints/indexes, dump hashes, database image IDs and actual timing. Manually compare source statements and expected original amounts in a protected environment. Review sequence values, schema/roles/ACLs and custom constraints separately; the script restores with --no-owner --no-acl into the lab role. A logical restore is not PITR. These checks prove the database-only rehearsal, not app rollback or the deployed fleet. Use the linked toolkit for automatic app checks. Preload both lab images before disconnecting.
 
 ## 6. Application rehearsal and exact image evidence
 
@@ -186,7 +188,7 @@ Use candidate main builds on the dedicated lab, matching production architecture
 set -Eeuo pipefail
 set +x
 umask 077
-grep -q '^Database-only rehearsal PASS' "$EVIDENCE/result.txt"
+grep -q '^Database PASS' "$EVIDENCE/result.txt"
 test "$(git -C services/backend rev-parse HEAD)" = "$(cat "$EVIDENCE/backend.revision")"
 test -z "$(docker ps -q --filter label=com.docker.compose.project=wraplink)"
 LAB="wl-app-lab-$(openssl rand -hex 6)"
@@ -328,7 +330,7 @@ Review all running node identities/revisions, health and pending holds. Drain th
 read -rp 'Path to approved private lab app evidence: ' ART
 read -rp 'Path to approved private lab DB evidence: ' EVIDENCE
 (cd "$ART" && sha256sum -c images.sha256)
-grep -q '^Database-only rehearsal PASS' "$EVIDENCE/result.txt"
+grep -q '^Database PASS' "$EVIDENCE/result.txt"
 test "$(cat "$ART/backend.revision")" = "$(cat "$EVIDENCE/backend.revision")"
 for r in platform backend web; do
   d=services/$r; [[ "$r" != platform ]] || d=.

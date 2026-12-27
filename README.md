@@ -1,5 +1,7 @@
 # Wraplink Platform
 
+See the [secure database rehearsal toolkit](docs/financial-rehearsal.md) for read-only inspection, backup, sanitization and offline recovery tests.
+
 Central Docker Compose orchestration for [Web](https://github.com/Wraplink/web), [Backend](https://github.com/Wraplink/backend), [DNS Control](https://github.com/Wraplink/dns-control), the optional privileged [Edge Agent](https://github.com/Wraplink/edge-agent), and [Edge Proxy](https://github.com/Wraplink/edge-proxy). PostgreSQL 17 is used for the backend.
 
 ## Quick start (development)
