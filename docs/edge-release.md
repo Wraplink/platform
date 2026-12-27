@@ -2,15 +2,26 @@
 
 These commands are for operator review. Deployment, production probes, activation and rollback each require approval. Use Bash from the Platform root on the appropriate host. Do not run a full-stack update.
 
-- [ ] Confirm CI on each final revision. Backend Crypto #161, Backend affinity #162 and Agent #88 reached main in order. Continue with DNS Control #72, Web #183 and Platform #91 after approval. Keep payment switches off. No Proxy release.
+- [ ] Confirm CI on each final revision. Verify the approved source order of Backend Crypto #161, Backend affinity #162, Agent #88, DNS Control #72, Web #183 and Platform #91. Keep payment switches off. No Proxy release.
 - [ ] Compare every installed migration with the deployed artifact. Stop on a dirty ledger, unknown draft schema or checksum drift. Follow [backup, restore and verification](edge-acceptance.md#source-and-database-gates) first. Confirm restore success, WAL recovery point, escrowed secrets, persistent volumes and journal offsets.
 - [ ] Record all existing image IDs and immutable rollback tags on each host. Use existing project names and overlays. Ensure no other writer deploys or migrates during the window. Drain or redirect traffic before recreating each instance. A single replica requires a maintenance window.
 - [ ] Review [migration allocation](https://github.com/Wraplink/backend/blob/54f3ffe657daa7ad53a17cb4abfca79e36bed1e0/docs/migration-allocation.md). Verify the installed schema version, Factory Reset at 139 if already applied, and installed SQL hashes. Do not skip 140–148.
 - [ ] Verify agents, leases, quota, session and DNS snapshots, read-only probes, both address families and application acceptance before activation.
 
+## Choose one maintenance procedure
+
+Use the [Finance and Crypto rehearsal in PR #92](https://github.com/Wraplink/platform/blob/a9d8afb65631cae0bcc635890073eb399a713ef3/docs/finance-crypto-production-upgrade-rehearsal.md) alongside this checklist. Its release table is historical evidence. Record current main SHAs, tested image identities, deployed project names, overlays and installed SQL hashes again. Backend #163 at 7650829 changes cancellation handling without changing the 207 migration files. Rebuild and qualify the release image even when the schema matches.
+
+1. **Before any production upgrade**, complete sections 4–6 of the rehearsal. Inventory the live baseline under read-only authorization, verify a restricted off-host backup, restore a sanitized copy in isolation, then capture per-version timings, locks, row-level financial comparisons and old-image compatibility. The synthetic checks in the [affinity lab](edge-acceptance.md) cannot satisfy this gate. Stop for a dirty ledger, unknown draft, missing backup or unexplained differences.
+2. **Finance-only maintenance** uses sections 7–9 of the rehearsal. Keep the existing fleet in service after verifying compatibility. Do not run the fleet commands below or enable either feature.
+3. **Combined maintenance** uses the same write freeze, verified overlays, payment checks and single explicit migration in section 7. Stop after Backend health and payment-method verification, before the Web start. Preserve the rehearsal shell and its Compose array. In separate shells, upgrade drained agents one at a time, then DNS controllers using the fleet commands below. Confirm policy, lease, quota and journal convergence. Return to section 7 for the prebuilt Web start and complete its reconciliation gates. Do not run the central deployment helpers or a second migrator.
+4. **Fleet-only maintenance** on a previously verified, clean version 149 skips central migration entirely. If Backend and Web already match the approved images, leave them running. Otherwise use the approved prebuilt image procedure with dependencies disabled. Verify both disabled settings before and after.
+
+For combined rollback retain the schema, payment records, audit logs, usage journals and reservations. Use the rehearsal’s saved central images and section 8 compatibility checks for Web and Backend, inserting controller and agent rollback between them in that order. Do not mix backup tags from different releases. A production restore or separate activation requires new approval.
+
 ## Crypto dependency on current main
 
-Backend 54f3ffe contains the complete sequence through 149. Verify the release checkout under services/backend, independently of the Platform checkout. The default Compose file forces WRAPLINK_CRYPTO_ENABLED=false. Do not add compose.crypto.yml for affinity. Run `bash scripts/test-crypto-compose.sh` to verify the default and opt-in overlays using sample values. If the site already uses a different payment configuration, stop and reconcile it with the payment owner before recreating Backend. Do not interrupt reconciliation of outstanding invoices.
+Backend 54f3ffe introduced the complete sequence through 149. Verify the release checkout under services/backend, independently of the Platform checkout. The default Compose file forces WRAPLINK_CRYPTO_ENABLED=false. Do not add compose.crypto.yml for affinity. Run `bash scripts/test-crypto-compose.sh` to verify the default and opt-in overlays using sample values. If the site already uses a different payment configuration, stop and reconcile it with the payment owner before recreating Backend. Do not interrupt reconciliation of outstanding invoices.
 
 ## Configuration
 
@@ -28,7 +39,7 @@ Check the existing .env and configuration without printing secrets. Do not enabl
 
 ## Compose commands after approval
 
-Use the existing project and environment on each host. The arrays below are the standard layouts. Add any site overlays exactly as for the running project. Use the existing deployment helper to select DoT and mail overlays and validate accounting. Do not source .env as shell code.
+Use the existing project and environment on each host. The arrays below are the standard layouts. The central helper examples are for an isolated rehearsal only. For the approved production path use the procedure above. Add any site overlays exactly as for the running project. Use the existing deployment helper to select DoT and mail overlays and validate accounting. Do not source .env as shell code.
 
 ```bash
 set -euo pipefail
@@ -59,10 +70,16 @@ echo 'SELECT version,dirty FROM schema_migrations;' | db
 ```
 
 ```bash
-# Central only, one operator. The helper retains the migrate up dependency.
+# Isolated rehearsal only. Do not combine this helper with an explicit migration.
 bash scripts/deploy.sh prod --backend-only
 test "$(echo "SELECT version,dirty,edge_settings->>'enabled' FROM schema_migrations CROSS JOIN network_domain_policy_revision;" | db)" = '149|f|false'
+test "$(echo "SELECT count(*)=1 AND bool_and(policy->'Enabled'='false'::jsonb) FROM crypto_settings;" | db)" = t
 "${central[@]}" ps backend
+```
+
+Fleet commands for the combined or fleet-only path, after approval and only on the corresponding hosts:
+
+```bash
 # Each dedicated edge host, one drained host at a time
 save_image edge-agent "${agent[@]}"
 bash scripts/deploy.sh edge
@@ -71,7 +88,10 @@ bash scripts/deploy.sh edge
 save_image dns-control "${dns[@]}"
 bash scripts/deploy.sh dns
 "${dns[@]}" ps dns-control
-# Central after every controller sees the correct snapshot
+```
+
+```bash
+# Isolated central rehearsal only, after every controller sees the correct snapshot
 bash scripts/deploy.sh prod --web-only
 "${central[@]}" ps web
 ```

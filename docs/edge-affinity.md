@@ -8,6 +8,8 @@ When enabled, DNS Control authenticates the source through its entitlement snaps
 
 ## Merge and release gates
 
+Start with the [maintenance decision](edge-release.md#choose-one-maintenance-procedure). The following list describes the full fleet order. A finance-only upgrade leaves the fleet unchanged. Apply the migration sequence once per database.
+
 1. Run `bash scripts/check-edge-release.sh` from the combined Backend release checkout. Backend main 54f3ffe includes Factory Reset (139), Finance #159 (140–147), Crypto #161 (148) and affinity (149). Verify all 207 SQL files on the deployment host. Never migrate an incomplete checkout. See [acceptance and backup commands](edge-acceptance.md).
 2. Merge Backend, edge-agent, DNS Control, Web and Platform in that order after CI and review. No edge-proxy release is required. Back up PostgreSQL and capture policy revision, agent inventory, route generations, outstanding holds, usage journal offsets and current TTLs.
 3. Apply migration 149, verify a clean version and confirm edge_settings.enabled is false. Start the compatible Backend. Check authenticated domain and agent snapshots and audit access. No new runtime environment variable is needed.

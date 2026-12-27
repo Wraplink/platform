@@ -2,6 +2,8 @@
 
 ## Source and database gates
 
+For the actual upgrade use the [combined maintenance decision](edge-release.md#choose-one-maintenance-procedure) and the restricted backup, sanitization, per-version checks and rollback rehearsal from [Platform #92](https://github.com/Wraplink/platform/pull/92). The short example below is for a synthetic fixture or an already sanitized lab source only. Never transfer raw customer data into an ordinary test environment.
+
 The reviewed Backend release 54f3ffe includes Factory Reset at 139, Finance #159 at 140–147, Crypto #161 at 148 and affinity #162 at 149. The combined release passed the checksum preflight. Both source integration orders produced tree be2bfa67fb81a8aa2b9d878dbd546ad47eba96b2. Database execution always follows increasing version order. Installing the schema does not authorize payment or affinity activation.
 
 Compare the actual release artifact against the reviewed inventory. Never install 149 while missing 140–148. A version ledger cannot fill those gaps later. For a restored copy at 147, verify 148 then 149 and rehearse rollback on synthetic, unused data only. Never run financial down scripts against retained records.
@@ -16,7 +18,7 @@ cd "$RELEASE_BACKEND"
 bash scripts/check-edge-release.sh
 (cd "$DEPLOYED_BACKEND"; sha256sum migrations/*.sql) > "$BACKUP_DIR/deployed.sha256"
 sha256sum --quiet -c "$BACKUP_DIR/deployed.sha256"
-export PGSERVICE=wraplink_readonly
+export PGSERVICE=affinity_sanitized_source
 psql -X -v ON_ERROR_STOP=1 -c 'TABLE schema_migrations'
 dump="$BACKUP_DIR/pre-affinity-$(date -u +%Y%m%dT%H%M%SZ).dump"
 pg_dump -Fc -f "$dump"
