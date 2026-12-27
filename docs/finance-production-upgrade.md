@@ -11,15 +11,15 @@ Release source is **main**. The following are observed GitHub main revisions and
 | Repo | Observed main revision | Main CI |
 |---|---|---|
 | Backend | 76508291c7d3e088645ab4bba2a8f52d89a10033 | [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed |
-| Web | 632ab393baa8982c8e4f0944a1d32c123f383026 | [52120656126](https://github.com/WrapLink/web/actions/runs/52120656126) check before release |
-| Platform | 9ebf54c98ffe9d956db539ac023d174f158c5632 | [Finance](https://github.com/WrapLink/platform/actions/runs/51972986194), [DoT](https://github.com/WrapLink/platform/actions/runs/51972986200), [Proxy](https://github.com/WrapLink/platform/actions/runs/51972986201) passed |
-| DNS Control | cd12143cb144ca50711567174c288a134157d1d9 | [51412891920](https://github.com/WrapLink/dns-control/actions/runs/51412891920) passed |
+| Web | 632ab393baa8982c8e4f0944a1d32c123f383026 | [52120656126](https://github.com/WrapLink/web/actions/runs/52120656126) passed |
+| Platform (base before rehearsal toolkit #93) | a2c3d8dc874059dae2ab82b00d89128200256deb | [Finance](https://github.com/WrapLink/platform/actions/runs/52121830592), [Proxy/affinity](https://github.com/WrapLink/platform/actions/runs/52121830578) passed; refresh #93 merge CI and record actual main in rehearsal |
+| DNS Control | dc4deba34bbab2a9a513a312dd765b22ceac1b2c | [52120261375](https://github.com/WrapLink/dns-control/actions/runs/52120261375) passed |
 | Edge Agent | 58ca395971ba1b35bfd708f12619f5e35e58bd43 | [51973278900](https://github.com/WrapLink/edge-agent/actions/runs/51973278900) passed |
 | Edge Proxy | b0483a0bc80b167a9223ea78ca9fe0ca8410f2bf | [50618557968](https://github.com/WrapLink/edge-proxy/actions/runs/50618557968) passed |
 
 Confirmed merged: Backend [#159](https://github.com/WrapLink/backend/pull/159), [#161](https://github.com/WrapLink/backend/pull/161), Web [#180](https://github.com/WrapLink/web/pull/180), [#184](https://github.com/WrapLink/web/pull/184), Platform [#88](https://github.com/WrapLink/platform/pull/88), [#90](https://github.com/WrapLink/platform/pull/90).
 
-Backend main also contains [#162](https://github.com/WrapLink/backend/pull/162) (edge affinity, migration 149), and Edge Agent [#88](https://github.com/WrapLink/edge-agent/pull/88) is merged. DNS Control [#72](https://github.com/WrapLink/dns-control/pull/72), and Platform [#91](https://github.com/WrapLink/platform/pull/91) remain open. Keep affinity off, preserve allocation and Gaming DNS strategy, and do not assume an enabled mixed-version fleet is compatible.
+Backend main also contains [#162](https://github.com/WrapLink/backend/pull/162) (edge affinity, migration 149), and Edge Agent [#88](https://github.com/WrapLink/edge-agent/pull/88) is merged. DNS Control [#72](https://github.com/WrapLink/dns-control/pull/72), Web [#183](https://github.com/WrapLink/web/pull/183) and Platform [#91](https://github.com/WrapLink/platform/pull/91) also merged. Source merge is not a fleet rollout: keep affinity off, preserve allocation and Gaming DNS strategy, and do not assume an enabled mixed-version fleet is compatible. See [edge release](edge-release.md) for the separate approval gates.
 
 Backend [#163](https://github.com/WrapLink/backend/pull/163) was merged after separate owner approval. It locks the pending subscription before checking outstanding crypto invoices and card receipts, refuses cancellation while an invoice can still settle, and adds tests for pending/disputed/expired and repeated cancellation, partial/full refunds and refund audit events. [PR CI 51973063025](https://github.com/WrapLink/backend/actions/runs/51973063025) passed against the then-current main, including the combined PostgreSQL 17 migration rehearsal through 149 and mocked crypto checkout. All 207 migration SQL files and the checksum manifest are byte-identical across the merge by Git blob identity; the target is still 149. Refresh application/staging tests before activation; no provider qualification or production deployment is authorized.
 
@@ -493,7 +493,7 @@ Full database restoration is separate disaster recovery requiring approval. A pr
 - [ ] Measure real clean production schema/PostgreSQL version, deployed images and actual node/overlay configuration.
 - [ ] Obtain approved sanitized production archive; complete real restore, migrations, inventory and recovery tests; record timings.
 - [ ] Test exact app builds and rollback images against production-derived copies; verify deployed fleet compatibility and legacy workflows. Record actual image IDs/digests and archive hashes.
-- [ ] Coordinate the partial affinity rollout separately; refresh source review/CI where main changes. Keep affinity disabled.
+- [ ] Coordinate the affinity fleet rollout separately; source PRs are merged, but deployed versions and acceptance still require verification. Refresh source review/CI where main changes. Keep affinity disabled.
 - [ ] Approve secure off-host recovery/PITR, maintenance window, migration serialization, rollback criteria.
 - [ ] Owner explicitly approves production deployment (not granted).
 - [ ] Separate crypto/provider/compliance/operational activation approval (not granted; not needed for disabled staging).
