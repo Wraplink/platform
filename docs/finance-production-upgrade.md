@@ -1,14 +1,14 @@
 # Finance and cryptocurrency release — production upgrade and recovery
 
-**Assessment (2026-12-27): NO-GO for production.** The six finance/crypto PRs are merged and CI is green. The owner authorized isolated backup/restore/migration rehearsal only, not production deployment, changes to production PostgreSQL, cryptocurrency activation or transfers. The owner confirmed that there is no sanitized production archive yet. No production session, dump, deployment, restore, image build or payment-provider connection was executed for this assessment. Run individual blocks, not the entire document.
+**Assessment (2026-12-27): NO-GO for production.** The six finance/crypto PRs and cancellation safeguard #163 are merged; repository CI evidence is recorded below. The owner authorized isolated backup/restore/migration rehearsal only, not production deployment, changes to production PostgreSQL, cryptocurrency activation or transfers. The owner confirmed that there is no sanitized production archive yet. No production session, dump, deployment, restore, image build or payment-provider connection was executed for this assessment. Run individual blocks, not the entire document.
 
 ## 1. Release evidence
 
-Release source is **main**. The following are observed GitHub main revisions and their CI-tested revisions, not locally built or production-tested images. If main advances, review the delta, rerun CI and refresh the rehearsal; do not silently substitute newer source or images.
+Release source is **main**. The following are observed GitHub main revisions and their CI evidence, not locally built or production-tested images. If main advances, review the delta, rerun CI and refresh the rehearsal; do not silently substitute newer source or images.
 
 | Repo | Observed main revision | Main CI |
 |---|---|---|
-| Backend | 54f3ffe657daa7ad53a17cb4abfca79e36bed1e0 | [51972966536](https://github.com/WrapLink/backend/actions/runs/51972966536) passed |
+| Backend | 76508291c7d3e088645ab4bba2a8f52d89a10033 | [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed |
 | Web | 60861301662c52e3c26d4832b6b28e341b43719b | [51972092229](https://github.com/WrapLink/web/actions/runs/51972092229) passed |
 | Platform | 9ebf54c98ffe9d956db539ac023d174f158c5632 | [Finance](https://github.com/WrapLink/platform/actions/runs/51972986194), [DoT](https://github.com/WrapLink/platform/actions/runs/51972986200), [Proxy](https://github.com/WrapLink/platform/actions/runs/51972986201) passed |
 | DNS Control | cd12143cb144ca50711567174c288a134157d1d9 | [51412891920](https://github.com/WrapLink/dns-control/actions/runs/51412891920) passed |
@@ -19,9 +19,9 @@ Confirmed merged: Backend [#159](https://github.com/WrapLink/backend/pull/159), 
 
 Backend main also contains [#162](https://github.com/WrapLink/backend/pull/162) (edge affinity, migration 149), and Edge Agent [#88](https://github.com/WrapLink/edge-agent/pull/88) is merged. DNS Control [#72](https://github.com/WrapLink/dns-control/pull/72), Web [#183](https://github.com/WrapLink/web/pull/183), and Platform [#91](https://github.com/WrapLink/platform/pull/91) remain open. Keep affinity off, preserve allocation and Gaming DNS strategy, and do not assume an enabled mixed-version fleet is compatible.
 
-Backend [#163](https://github.com/WrapLink/backend/pull/163) is open: it prevents cancellation while a crypto invoice can settle. It adds no migration. Obtain separate merge approval and refresh main CI and staging tests before crypto activation; explicitly evaluate this safeguard at production release review. Do not merge it under this rehearsal authorization.
+Backend [#163](https://github.com/WrapLink/backend/pull/163) was merged after separate owner approval. It locks the pending subscription before checking outstanding crypto invoices and card receipts, refuses cancellation while an invoice can still settle, and adds tests for pending/disputed/expired and repeated cancellation, partial/full refunds and refund audit events. [PR CI 51973063025](https://github.com/WrapLink/backend/actions/runs/51973063025) passed against the then-current main, including the combined PostgreSQL 17 migration rehearsal through 149 and mocked crypto checkout. All 207 migration SQL files and the checksum manifest are byte-identical across the merge by Git blob identity; the target is still 149. Refresh application/staging tests before activation; no provider qualification or production deployment is authorized.
 
-Backend main CI applied migrations through 149 to disposable PostgreSQL 17 and passed legacy finance upgrade/rollback/replay/refund-race, legacy checkout/concurrent manual review, financial rules, Go tests/vet and mocked crypto checkout. Web ran 209 Chromium/WebKit tests, including finance/crypto specs and Persian reconciliation. Platform verified disabled crypto Compose defaults, finance preflight failure cases, DoT/Proxy overlays and shared-quota/lifecycle integration. DNS Control Go/race/vet, Edge Agent forwarding/quotas/lifecycle and Edge Proxy race/build/overlay checks passed independently. These do not verify the installed fleet or retained production data. This task's workspace has no Docker or PostgreSQL clients, no approved sanitized database and no production connection. The new script was syntax- and guard-checked only; application image digests, actual migrations, restores, and application rollback on production-derived data remain unverified.
+Post-merge Backend main CI [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed: disposable PostgreSQL 17 migration through 149, legacy finance upgrade/rollback/replay/refund race, legacy checkout/concurrent manual review, financial records, Go tests/vet and the mocked crypto checkout (including #163 cancellation/refund audit cases). Web ran 209 Chromium/WebKit tests, including finance/crypto specs and Persian reconciliation. Platform verified disabled crypto Compose defaults, finance preflight failure cases, DoT/Proxy overlays and shared-quota/lifecycle integration. DNS Control Go/race/vet, Edge Agent forwarding/quotas/lifecycle and Edge Proxy race/build/overlay checks passed independently. These do not verify the installed fleet or retained production data. This task's workspace has no Docker or PostgreSQL clients, no approved sanitized database and no production connection. The new script was syntax- and guard-checked only; application image digests, actual migrations, restores, and application rollback on production-derived data remain unverified.
 
 ## 2. Migration inventory
 
@@ -41,7 +41,7 @@ The earlier [December 22 production guide](WrapLink-production-2026-12-22.md) ta
 | 148 | Crypto invoice, transfer, delivery replay/audit and financial refund/card guards; depends on 140–147 and existing users/subscriptions/discounts/payments; method and policy default off | 92 ms |
 | 149 | Disabled edge settings, bindings, audit, entitlement cleanup and heartbeat tracking | 94 ms |
 
-These timings are from the Backend main CI log, not production estimates; lock contention, volume, existing data and I/O can differ. 139 and 149 have no explicit transaction wrapper in their up files; inspect DB state after any failure. 143 may reject incompatible existing permission codes; 146 may reject duplicate reference data on installations with draft finance populated. 148 explicitly disables the legacy crypto method. Require it already disabled and no unsettled crypto history. Many down scripts reject populated financial records; 149 down removes affinity audit/state. Never run down/force/rename or delete history in production.
+These timings are from the earlier Backend main CI run [51972966536](https://github.com/WrapLink/backend/actions/runs/51972966536) before #163 (which did not change SQL), not production estimates; lock contention, volume, existing data and I/O can differ. 139 and 149 have no explicit transaction wrapper in their up files; inspect DB state after any failure. 143 may reject incompatible existing permission codes; 146 may reject duplicate reference data on installations with draft finance populated. 148 explicitly disables the legacy crypto method. Require it already disabled and no unsettled crypto history. Many down scripts reject populated financial records; 149 down removes affinity audit/state. Never run down/force/rename or delete history in production.
 
 Exact pending set depends on actual clean schema: 138 → 139–149; 139 → 140–149; 147 → 148–149; 148 → 149. If earlier than 138, inventory all pending files and separately review earlier network/accounting migrations before extending this rehearsal. The golang-migrate ledger is current version/dirty, not a cryptographic history. Check deployed migration artifacts and actual schema. Stop if an earlier draft used 139 for finance or advanced to 149 without finance.
 
@@ -485,12 +485,13 @@ Full database restoration is separate disaster recovery requiring approval. A pr
 
 ## 9. Release gates
 
-- [x] Verify all six PRs merged, main CI passed, migration inventory and new SQL hashes verified.
+- [x] Verify all six original PRs and #163 merged, migration inventory and SQL hashes verified.
+- [x] Verify post-merge Backend main CI for #163.
 - [x] Review disabled default configuration and extra 149 migration; identify open follow-up PRs.
 - [ ] Measure real clean production schema/PostgreSQL version, deployed images and actual node/overlay configuration.
 - [ ] Obtain approved sanitized production archive; complete real restore, migrations, inventory and recovery tests; record timings.
 - [ ] Test exact app builds and rollback images against production-derived copies; verify deployed fleet compatibility and legacy workflows. Record actual image IDs/digests and archive hashes.
-- [ ] Decide separately on #163 and partial affinity rollout, with refreshed source review/CI where main changes.
+- [ ] Coordinate the partial affinity rollout separately; refresh source review/CI where main changes. Keep affinity disabled.
 - [ ] Approve secure off-host recovery/PITR, maintenance window, migration serialization, rollback criteria.
 - [ ] Owner explicitly approves production deployment (not granted).
 - [ ] Separate crypto/provider/compliance/operational activation approval (not granted; not needed for disabled staging).
