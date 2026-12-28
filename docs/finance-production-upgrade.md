@@ -138,14 +138,14 @@ A qualified data owner must sanitize a copy in an authorized disconnected enviro
 
 ## 5. Isolated database rehearsal
 
-Use a dedicated non-production Docker host, no shared daemon, no production mounts, no route or credentials to production. Before this documentation/script PR merges, obtain its reviewed script separately; candidate source remains main. In the lab clone, after reviewing the PR, run the following only if the script is not on main: fetch origin docs/finance-release-rehearsal-20261227 and create a separate worktree for the rehearsal tooling (the commands below include this). Run from the Platform lab checkout.
+Use a dedicated non-production Docker host, no shared daemon, no production mounts, no route or credentials to production. Use the [offline toolkit](financial-rehearsal.md) for the coordinated release. The database-only variant below is optional. Stage main checkouts and images on a clean build host, then disconnect before importing any data.
 
 ~~~bash
 set -Eeuo pipefail
 umask 077
 git clone --branch main https://github.com/WrapLink/platform.git platform-lab
 cd platform-lab
-mkdir services
+mkdir -p services
 git clone --branch main https://github.com/WrapLink/backend.git services/backend
 git clone --branch main https://github.com/WrapLink/web.git services/web
 git rev-parse HEAD
@@ -153,7 +153,7 @@ git -C services/backend rev-parse HEAD
 git -C services/web rev-parse HEAD
 bash services/backend/scripts/check-edge-release.sh
 read -rp 'Actual clean production schema version: ' VERSION
-[[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" -le 149 ]]
+[[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" -ge 138 && "$VERSION" -le 149 ]]
 for f in services/backend/migrations/*.up.sql; do
   n=${f##*/}; n=${n%%_*}
   if (( 10#$n > VERSION )); then printf '%s\n' "$f"; fi
@@ -166,11 +166,7 @@ read -rp 'New private evidence directory (must not exist): ' EVIDENCE
 # export WRAPLINK_LAB_POSTGRES_IMAGE=<actual-loaded-image-ID-or-registry-digest>
 # export WRAPLINK_LAB_MIGRATE_IMAGE=<reviewed-image-ID-or-registry-digest>
 REHEARSAL="$PWD/scripts/rehearse-financial-database.sh"
-if [[ ! -f "$REHEARSAL" ]]; then
-  git fetch origin docs/finance-release-rehearsal-20261227
-  git worktree add --detach ../platform-rehearsal-tools FETCH_HEAD
-  REHEARSAL="$(realpath ../platform-rehearsal-tools/scripts/rehearse-financial-database.sh)"
-fi
+test -f "$REHEARSAL"
 WRAPLINK_DISCARD_LAB=YES WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPROVED=YES \
   bash "$REHEARSAL" "$PWD/services/backend" "$DUMP" "$HASH" "$EVIDENCE"
 ~~~
@@ -443,7 +439,9 @@ for i in $(seq 1 60); do curl -fsS --max-time 5 "http://$BACKEND_BIND/health/liv
 curl -fsS --max-time 10 "http://$BACKEND_BIND/health/live"
 curl -fsS --max-time 10 "http://$BACKEND_BIND/api/v1/plans" >/dev/null
 curl -fsS --max-time 10 "http://$BACKEND_BIND/api/v1/payment-methods" >/dev/null
-# PAUSE: ensure existing node registration, policy and usage flows are healthy.
+# Combined rollout only: finish drained agents then controllers per edge-release.md.
+read -rp 'Fleet registration, policy and usage verified? Type VERIFIED: ' gate
+test "$gate" = VERIFIED
 dc -f "$SAVE/candidate.yml" up -d --no-build --pull never --no-deps --force-recreate web
 web_id=$(dc ps -q web)
 test "$(docker inspect -f '{{.Image}}' "$web_id")" = "$(cat "$ART/web.image-id")"
@@ -474,6 +472,9 @@ printf 'services:\n  backend:\n    image: %s\n  web:\n    image: %s\n' \
 dc -f "$SAVE/rollback.yml" config --quiet
 # Old config/flags must match the successfully tested rollback model.
 dc -f "$SAVE/rollback.yml" up -d --no-build --pull never --no-deps --force-recreate web
+# Combined rollback only: restore controllers then agents per edge-release.md.
+read -rp 'Fleet rollback compatibility verified? Type VERIFIED: ' gate
+test "$gate" = VERIFIED
 dc -f "$SAVE/rollback.yml" up -d --no-build --pull never --no-deps --force-recreate backend
 test "$(docker inspect -f '{{.Image}}' "$(dc ps -q backend)")" = "$(cat "$SAVE/backend.previous-image")"
 test "$(docker inspect -f '{{.Image}}' "$(dc ps -q web)")" = "$(cat "$SAVE/web.previous-image")"

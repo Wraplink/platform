@@ -8,7 +8,7 @@ CI, chat, telemetry, cloud storage or unapproved systems.
 
 ## 1. Operator on the central server
 
-Stage the reviewed Platform PR as a separate checkout at
+Stage the reviewed Platform main as a separate checkout at
 `/opt/wraplink/rehearsal-tools` and a clean, verified Backend main at
 `/opt/wraplink/rehearsal-backend`. Do not switch the live checkout. Confirm the
 mounted, encrypted, operator-only filesystem at `/mnt/secure` with the storage
@@ -104,7 +104,7 @@ archive is given its final name.
 
 ## 3. Restore, migrate and test rollback
 
-Use the same directory variables on an approved offline test host. Load reviewed
+On a separate offline test host mount only the approved sanitized archive at /mnt/secure/source/sanitized.dump. Load reviewed
 candidate main and previous production image archives first. See
 [image preparation](finance-production-upgrade.md#6-application-rehearsal-and-exact-image-evidence)
 for build options and extended authenticated checks. Supply local image IDs.
@@ -114,6 +114,15 @@ disconnected. The application test runs read-only images with development
 settings and temporary lab credentials. It performs GET requests only.
 
 ~~~bash
+set -Eeuo pipefail
+set +x
+umask 077
+cd /opt/wraplink/rehearsal-tools
+BACKEND=/opt/wraplink/rehearsal-backend
+mountpoint -q /mnt/secure
+LAB=$(mktemp -d /mnt/secure/test-XXXXXXXX)
+mkdir "$LAB/projected"
+install -m 600 /mnt/secure/source/sanitized.dump "$LAB/projected/sanitized.dump"
 read -rp 'Approved sanitized SHA-256: ' APPROVED
 read -rp 'Candidate Backend image ID: ' CANDIDATE_BACKEND
 read -rp 'Candidate Web image ID: ' CANDIDATE_WEB

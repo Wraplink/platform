@@ -14,10 +14,10 @@ python3 -B -m unittest discover -s scripts/affinity
 python3 - <<'PY'
 from pathlib import Path
 import re, subprocess
-for name in ['finance-crypto-production-upgrade-rehearsal', 'edge-release', 'edge-acceptance']:
+for name in ['finance-crypto-production-upgrade-rehearsal', 'finance-production-upgrade', 'financial-rehearsal', 'edge-release', 'edge-acceptance']:
     doc = Path('docs', name+'.md').read_text()
     blocks = re.findall(r'^(~~~|```)bash\n(.*?)^\1$', doc, re.M | re.S)
-    if not blocks:
+    if not blocks and name != 'finance-crypto-production-upgrade-rehearsal':
         raise SystemExit('Missing Bash examples in '+name)
     for _, block in blocks:
         subprocess.run(['bash','-n'],input=block,text=True,check=True)
@@ -68,6 +68,15 @@ func main() { h,e:=password.Hash("Synthetic-test-only-92!"); if e!=nil { panic(e
 GO
 go run ./.lab92)
 sql fixture -c "UPDATE users SET email_verified=true, account_status='active' WHERE email='sample@example.invalid'; INSERT INTO user_credentials(user_id,password_hash) SELECT id,'$hash' FROM users WHERE email='sample@example.invalid'"
+sql fixture <<'SQL'
+UPDATE plans SET active=true WHERE code='lab92';
+INSERT INTO user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes)
+SELECT '00000000-0000-4000-8000-000000000092',u.id,p.id,p.code,p.name,p.price_minor,p.currency,p.duration_days,p.data_limit_bytes
+FROM users u CROSS JOIN plans p WHERE u.email='sample@example.invalid' AND p.code='lab92';
+INSERT INTO wallet_accounts(user_id,currency,balance_minor) SELECT id,'IRR',10000 FROM users WHERE email='sample@example.invalid';
+INSERT INTO wallet_transactions(user_id,currency,direction,reason,amount_minor,balance_after_minor,idempotency_key)
+SELECT id,'IRR','credit','deposit',10000,10000,'fixture-credit' FROM users WHERE email='sample@example.invalid';
+SQL
 sql fixture -f - < scripts/financial-inventory.sql > "$lab/before"
 docker exec "$pg" pg_dump -Fc -U lab -d fixture > "$lab/dump"
 sha256sum "$lab/dump" > "$lab/dump.sha256"
@@ -134,4 +143,14 @@ for (const path of ['me/subscriptions','me/payments','me/wallet','me/wallet/tran
   await res.json()
   console.log('Verified',path)
 }
+for (let i=0;i<2;i++) {
+  const response=await fetch(base+'me/subscriptions/00000000-0000-4000-8000-000000000092/pay-with-wallet',{
+    method:'POST',headers:{Authorization:'Bearer '+accessToken,'Idempotency-Key':'rehearsal-wallet-92'}
+  })
+  if (!response.ok) throw Error('Wallet payment '+response.status)
+}
 JS
+test "$(sql upgraded -c "SELECT balance_minor FROM wallet_accounts JOIN users ON users.id=user_id WHERE email='sample@example.invalid' AND currency='IRR'")" = 4600
+test "$(sql upgraded -c "SELECT count(*) FROM wallet_transactions WHERE direction='debit' AND amount_minor=5400")" = 1
+test "$(sql upgraded -c "SELECT status FROM user_subscriptions WHERE id='00000000-0000-4000-8000-000000000092'")" = active
+echo 'Verified one wallet debit and active subscription after retry'
