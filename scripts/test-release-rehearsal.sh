@@ -39,7 +39,9 @@ docker buildx build --load --provenance=false --metadata-file "$lab/web.json" -q
 for name in api web; do
   id=$(docker image inspect -f '{{.Id}}' "$net-$name")
   digest=$(jq -er '."containerimage.digest"' "$lab/$name.json")
-  printf '%s id=%s manifest=%s\n' "$name" "$id" "$digest" | tee -a "$evidence"
+  test "$digest" != "$id"
+  test "$id" = "$(jq -er '."containerimage.config.digest"' "$lab/$name.json")"
+  printf '%s id=%s buildkit_digest=%s\n' "$name" "$id" "$digest" | tee -a "$evidence"
 done
 docker pull -q postgres:17-alpine
 docker pull -q migrate/migrate:v4.18.3
@@ -137,7 +139,7 @@ const login=await fetch(base+'auth/login',{method:'POST',headers:{'Content-Type'
 if (!login.ok) throw Error('Login '+login.status)
 const {accessToken}=await login.json()
 if (!accessToken) throw Error('Missing token')
-for (const path of ['me/subscriptions','me/payments','me/wallet','me/wallet/transactions']) {
+for (const path of ['me/subscriptions','me/payments','me/wallet?currency=IRR','me/wallet/transactions?currency=IRR']) {
   const res=await fetch(base+path,{headers:{Authorization:'Bearer '+accessToken}})
   if (!res.ok) throw Error(path+' '+res.status)
   await res.json()

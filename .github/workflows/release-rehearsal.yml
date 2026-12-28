@@ -39,6 +39,9 @@ jobs:
         with:
           go-version-file: services/backend/go.mod
           cache-dependency-path: services/backend/go.sum
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
       - name: Exercise isolated restore, upgrade, disabled defaults and HTTP
         run: bash scripts/test-release-rehearsal.sh
       - uses: actions/upload-artifact@v4
