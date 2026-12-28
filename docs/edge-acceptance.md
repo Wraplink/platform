@@ -2,7 +2,7 @@
 
 ## Source and database gates
 
-For the actual upgrade use the [combined maintenance decision](edge-release.md#choose-one-maintenance-procedure) and the restricted backup, sanitization, per-version checks and rollback rehearsal from [Platform #92](https://github.com/Wraplink/platform/pull/92). The short example below is for a synthetic fixture or an already sanitized lab source only. Never transfer raw customer data into an ordinary test environment.
+For the actual upgrade use the [combined maintenance decision](edge-release.md#choose-one-maintenance-procedure) and the restricted backup, sanitization, per-version checks and rollback rehearsal in [financial-rehearsal.md](financial-rehearsal.md). The short example below is for a synthetic fixture or an already sanitized lab source only. Never transfer raw customer data into an ordinary test environment.
 
 The reviewed Backend release 54f3ffe includes Factory Reset at 139, Finance #159 at 140–147, Crypto #161 at 148 and affinity #162 at 149. The combined release passed the checksum preflight. Both source integration orders produced tree be2bfa67fb81a8aa2b9d878dbd546ad47eba96b2. Database execution always follows increasing version order. Installing the schema does not authorize payment or affinity activation.
 

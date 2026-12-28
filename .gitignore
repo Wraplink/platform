@@ -8,3 +8,11 @@ services/
 letsencrypt/
 www/certbot/
 nginx/generated/
+
+# Private database archives and rehearsal output
+*.dump
+*.partial
+*.backup
+*.sql.gz
+*.toc
+__pycache__/
