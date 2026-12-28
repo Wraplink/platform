@@ -172,6 +172,9 @@ integrity() {
 platform=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 test -s "$platform/scripts/financial-inventory.sql"
 test -s "$platform/scripts/financial-preflight.sql"
+if ((v >= 147)); then
+  sql baseline < "$platform/scripts/financial-preflight.sql" > "$out/source-preflight.txt"
+fi
 columns baseline > "$out/original.columns"
 test -s "$out/original.columns"
 fingerprint baseline "$out/original.columns" > "$out/before.rows"
@@ -251,11 +254,17 @@ if [[ ${WRAPLINK_APP_TEST:-NO} == YES ]]; then
   create_db previous_on_upgraded
   restore previous_on_upgraded "$out/upgraded.dump" > "$out/app-restore.log" 2>&1
   apps=FAIL
+  for copy in upgraded_copy previous_on_upgraded; do
+    sql "$copy" < "$platform/scripts/financial-preflight.sql" > "$out/$copy-before-app.txt"
+  done
   bash "$here/financial-app-test.sh" "$net" "$tmp/pg.env" "$out"
   [[ $(version rollback_copy) == "$initial" && $(version upgraded_copy) == '149|false' ]]
   sql upgraded_copy < "$platform/scripts/financial-preflight.sql" > "$out/app-preflight.txt"
   [[ $(version previous_on_upgraded) == "149|false" ]]
   sql previous_on_upgraded < "$platform/scripts/financial-preflight.sql" > "$out/app-rollback-preflight.txt"
+  if ((v >= 147)); then
+    sql rollback_copy < "$platform/scripts/financial-preflight.sql" > "$out/app-original-preflight.txt"
+  fi
   for copy in rollback_copy upgraded_copy previous_on_upgraded; do
     [[ $(sql "$copy" -c "SELECT enabled FROM payment_method_settings WHERE method='crypto'") == f ]]
   done

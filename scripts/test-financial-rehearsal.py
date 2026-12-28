@@ -65,8 +65,8 @@ class Toolkit(unittest.TestCase):
         INSERT INTO users VALUES(gen_random_uuid(),'canary@example.org','192.0.2.1');
         INSERT INTO user_credentials SELECT id,'canary' FROM users;
         INSERT INTO user_subscriptions SELECT gen_random_uuid(),id,100001 FROM users;
-        INSERT INTO payments SELECT gen_random_uuid(),id,9223372036854775807,'IRR','{"key":"canary"}','canary' FROM user_subscriptions;
-        INSERT INTO financial_quote VALUES(gen_random_uuid(),'{"tax_minor":12,"pricing":[{"code":"canary","original_minor":100}],"rate":{"rate":1.0000000000000001}}');
+        INSERT INTO payments SELECT gen_random_uuid(),id,9223372036854775807,'IRR','{"private":{"key":"canary","ip":"192.0.2.1"}}','canary' FROM user_subscriptions;
+        INSERT INTO financial_quote VALUES(gen_random_uuid(),'{"tax_minor":12,"customer_fee":3,"merchant_fee":0,"pricing":[{"code":"canary","original_minor":100}],"rate":{"rate":1.0000000000000001}}');
         """)
         for add,drop in [('CREATE TABLE unknown(x text)','DROP TABLE unknown'),
                          ('ALTER TABLE users ADD secret text','ALTER TABLE users DROP secret')]:
@@ -79,6 +79,13 @@ class Toolkit(unittest.TestCase):
         self.assertEqual(rows['payments'],1)
         with self.assertRaises(sp.CalledProcessError):
             sql('raw',"""SELECT scrub.quote('{"api_key":"canary"}')""")
+        for payload in ('{"pricing":[{"api_key":"canary"}]}',
+                        '{"tax_rule":{"secret":null}}',
+                        '{"rate":{"rate":"canary"}}',
+                        '{"pricing":[{"code":{"secret":"canary"}}]}',
+                        '{"customer_fee":{"token":"canary"}}'):
+            with self.assertRaises(sp.CalledProcessError):
+                sql('raw',f"SELECT scrub.quote('{payload}')")
         dump = docker('exec',pg,'pg_dump','-U','postgres','-Fc','clean')
         with self.assertRaises(sp.CalledProcessError):
             docker('exec','-i',pg,'pg_restore','-1','-U','postgres','-d','rollback',input=dump[:100])
@@ -90,7 +97,7 @@ class Toolkit(unittest.TestCase):
         data = docker('exec',pg,'pg_dump','-U','postgres','--data-only','rollback')
         for marker in [b'canary',b'192.0.2.1']:
             self.assertNotIn(marker,data)
-        for marker in [b'@example.invalid',b'1.0000000000000001',b'"tax_minor": 12']:
+        for marker in [b'@example.invalid',b'1.0000000000000001',b'"tax_minor": 12',b'"customer_fee": 3']:
             self.assertIn(marker,data)
         self.assertEqual(sql('rollback',"""SELECT amount_minor,currency FROM payments p
             JOIN user_subscriptions s ON p.subscription_id=s.id JOIN users u ON s.user_id=u.id"""),

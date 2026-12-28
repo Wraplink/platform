@@ -6,9 +6,42 @@ place on a separate disposable Linux host. Never run the lab on the production
 daemon. Never send archives, evidence, customer data or credentials to GitHub,
 CI, chat, telemetry, cloud storage or unapproved systems.
 
+## Release inputs and configuration
+
+The reviewed Backend manifest covers 207 SQL files through migration 149. Its
+SHA-256 is `690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646`.
+Recheck main before use. Stop for a newer schema or manifest until the schema,
+projection and recovery policy have been reviewed and retested. This release
+adds no required gateway or affinity variables for the disabled rollout.
+Keep the existing Compose project and overlays, exclude compose.crypto.yml,
+leave WRAPLINK_CRYPTO_ENABLED=false and leave BTCPAY_URL, BTCPAY_STORE,
+BTCPAY_API_KEY, BTCPAY_WEBHOOK_SECRET, BTCPAY_API_FILE, BTCPAY_WEBHOOK_FILE,
+TRON_RPC_URL and TRON_RECEIVING_ADDRESSES unset. Keep all financial switches,
+both crypto database gates and the 149 edge_settings.enabled flag false.
+Preserve existing DNS strategy, Gaming, Developer, Proxy and shared quota settings.
+Do not reuse a production .env on the lab host.
+
+The optional notification service creates 13 tables outside the numbered
+migrations. If its outbox is present, the sanitizer reconstructs the complete
+reviewed schema from Backend's `internal/emailnotifications/schema.sql`
+(SHA-256 `2748ccd0afda0257d69b97bf013e7cbd05a6442448e9624ecfedc37f1075b275`).
+Partial or modified schemas stop the run. No source notification rows enter the
+projection. The reconstructed global switch is off and the test application
+forces `WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED=false`. Do not enable SMTP.
+
+From 147 onward the sanitizer and runner require a clean reviewed version,
+disabled finance switches and exactly one disabled crypto payment method.
+At 148 the crypto policy must also contain JSON boolean false in `Enabled`.
+At 149 affinity must contain JSON boolean false in `edge_settings.enabled`.
+A missing row, missing key, null or string value fails. These checks run before
+application access and again after testing the restored copies. For older
+baselines the runner verifies the legacy method and the expected migration
+objects. If a live setting differs, stop and obtain an independently reviewed
+plan. Never change production flags to satisfy a rehearsal.
+
 ## 1. Operator on the central server
 
-Stage the reviewed Platform PR as a separate checkout at
+Stage reviewed Platform main (including PR #93) as a separate checkout at
 `/opt/wraplink/rehearsal-tools` and a clean, verified Backend main at
 `/opt/wraplink/rehearsal-backend`. Do not switch the live checkout. Confirm the
 mounted, encrypted, operator-only filesystem at `/mnt/secure` with the storage
@@ -26,10 +59,17 @@ TOOLS=/opt/wraplink/rehearsal-tools
 BACKEND=/opt/wraplink/rehearsal-backend
 docker compose ls
 read -rp 'Central project name: ' PROJECT
+git -C "$TOOLS" rev-parse HEAD
+git -C "$BACKEND" rev-parse HEAD
+bash "$BACKEND/scripts/check-edge-release.sh"
+PG_ID=$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=postgres)
+[[ -n $PG_ID && $PG_ID != *$'\n'* ]]
+docker exec "$PG_ID" sh -ec 'df -h "$PGDATA"'
+df -h /mnt/secure
 bash "$TOOLS/scripts/financial-backup.sh" inspect "$PROJECT" "$BACKEND"
 mountpoint -q /mnt/secure
 RUN=$(mktemp -d /mnt/secure/wraplink-XXXXXXXX)
-WRAPLINK_ENCRYPTED_STORAGE=YES bash "$TOOLS/scripts/financial-backup.sh" backup "$PROJECT" "$BACKEND" "$RUN/source"
+time WRAPLINK_ENCRYPTED_STORAGE=YES bash "$TOOLS/scripts/financial-backup.sh" backup "$PROJECT" "$BACKEND" "$RUN/source"
 (cd "$RUN/source" && sha256sum -c raw.sha256)
 printf '%s\n' "$RUN"
 ~~~
@@ -72,7 +112,7 @@ LAB=$(mktemp -d /mnt/secure/lab-XXXXXXXX)
 docker image inspect postgres:17-alpine migrate/migrate:v4.18.3 --format '{{.Id}} {{json .RepoDigests}}'
 read -rp 'Authenticated raw SHA-256: ' RAW_SHA
 export WRAPLINK_ISOLATED_LAB=YES
-python3 scripts/financial-sanitize.py "$BACKEND" /mnt/secure/source/raw.dump "$RAW_SHA" "$LAB/projected" --confirm-discard-lab
+time python3 scripts/financial-sanitize.py "$BACKEND" /mnt/secure/source/raw.dump "$RAW_SHA" "$LAB/projected" --confirm-discard-lab
 (cd "$LAB/projected" && sha256sum -c sanitized.sha256 && cat projection.json)
 printf '%s\n' "$LAB"
 ~~~
@@ -114,6 +154,15 @@ disconnected. The application test runs read-only images with development
 settings and temporary lab credentials. It performs GET requests only.
 
 ~~~bash
+set -Eeuo pipefail
+set +x
+umask 077
+cd /opt/wraplink/rehearsal-tools
+BACKEND=/opt/wraplink/rehearsal-backend
+read -rp 'Absolute approved lab directory containing projected/: ' LAB
+[[ $LAB == /* && -f "$LAB/projected/sanitized.dump" && ! -e "$LAB/evidence" ]]
+df -h "$LAB" "$(docker info --format '{{.DockerRootDir}}')"
+free -h
 read -rp 'Approved sanitized SHA-256: ' APPROVED
 read -rp 'Candidate Backend image ID: ' CANDIDATE_BACKEND
 read -rp 'Candidate Web image ID: ' CANDIDATE_WEB
@@ -122,13 +171,30 @@ read -rp 'Previous Web image ID: ' PREVIOUS_WEB
 export CANDIDATE_BACKEND CANDIDATE_WEB PREVIOUS_BACKEND PREVIOUS_WEB
 export WRAPLINK_ISOLATED_LAB=YES WRAPLINK_DISCARD_LAB=YES
 export WRAPLINK_SANITIZED_DUMP_APPROVED=YES WRAPLINK_APP_TEST=YES
-bash scripts/rehearse-financial-database.sh "$BACKEND" "$LAB/projected/sanitized.dump" "$APPROVED" "$LAB/evidence"
-(cd "$LAB/evidence" && sha256sum -c archives.sha256 && cat result.txt report.md)
+time bash scripts/rehearse-financial-database.sh "$BACKEND" "$LAB/projected/sanitized.dump" "$APPROVED" "$LAB/evidence"
+(
+  cd "$LAB/evidence"
+  sha256sum -c archives.sha256
+  grep -Fx 'Database PASS. Application smoke and rollback PASS.' result.txt
+  cmp before.csv after.csv
+  cmp before.rows after.rows
+  cmp before.rows rollback.rows
+  cmp upgraded.rows upgraded-restored.rows
+  for f in *.diff; do test -f "$f" && test ! -s "$f"; done
+  awk '$1 ~ /^up-[0-9]+$/ {ms+=$2} $1 ~ /restore/ {print $1,$2,"ms"} END {print "forward migrations",ms+0,"ms"}' timings.tsv
+  cat result.txt report.md
+)
 ~~~
 
 Require successful exit, both PASS results, empty diffs, verified images,
 clean 149 and disabled feature gates. Review report.json for before/after and
 rollback hashes and counts. timings.tsv measures milliseconds including startup.
+The forward sum excludes the disposable 144 replay. The restore measurements
+exclude application startup and reconciliation. Record total wall time from
+the first restore through successful application checks separately. Neither
+timing is a production recovery objective. Protect the private reports and
+compare per-currency totals against the source owner’s statements.
+
 Migrations run individually, including 146 reservations, 147 preferences, 148
 crypto and 149 affinity when pending. The 144 replay is disposable only.
 The runner compares all original columns plus currency totals, restores both
