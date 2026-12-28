@@ -30,7 +30,7 @@ cleanup() {
   docker rm -fv "$net-web" "$net-api" "$pg" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   docker image rm "$net-api" "$net-web" >/dev/null 2>&1 || true
-  rm -f "$lab"/{before,after,restored,dump,dump.sha256,finance.test,env,api.json,web.json}
+  rm -f "$lab"/{before,after,restored,dump,dump.sha256,finance.test,env,image.tar,api.json,web.json}
   rmdir "$lab"
 }
 trap cleanup EXIT
@@ -39,9 +39,17 @@ docker buildx build --load --provenance=false --metadata-file "$lab/web.json" -q
 for name in api web; do
   id=$(docker image inspect -f '{{.Id}}' "$net-$name")
   digest=$(jq -er '."containerimage.digest"' "$lab/$name.json")
-  test "$digest" != "$id"
-  test "$id" = "$(jq -er '."containerimage.config.digest"' "$lab/$name.json")"
-  printf '%s id=%s buildkit_digest=%s\n' "$name" "$id" "$digest" | tee -a "$evidence"
+  # The Docker exporter can return the config ID as containerimage.digest.
+  # Independently verify the bytes of the config actually loaded for this tag.
+  docker image save -o "$lab/image.tar" "$net-$name"
+  config=$(tar -xOf "$lab/image.tar" manifest.json | jq -er 'if length==1 then .[0].Config else error("unexpected image count") end')
+  actual=sha256:$(tar -xOf "$lab/image.tar" "$config" | sha256sum | cut -d' ' -f1)
+  [[ "$id" == "$actual" && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Invalid image identity: $name" >&2; exit 1; }
+  reported=$(jq -r '."containerimage.config.digest" // empty' "$lab/$name.json")
+  [[ -z "$reported" || "$reported" == "$id" ]] || { echo "Config mismatch: $name" >&2; exit 1; }
+  archive=$(sha256sum "$lab/image.tar" | cut -d' ' -f1)
+  printf '%s local_id=%s exporter=%s archive_sha256=%s registry_manifest=unpublished\n' "$name" "$id" "$digest" "$archive" | tee -a "$evidence"
+  rm -f "$lab/image.tar"
 done
 docker pull -q postgres:17-alpine
 docker pull -q migrate/migrate:v4.18.3
@@ -153,6 +161,24 @@ for (let i=0;i<2;i++) {
 }
 JS
 test "$(sql upgraded -c "SELECT balance_minor FROM wallet_accounts JOIN users ON users.id=user_id WHERE email='sample@example.invalid' AND currency='IRR'")" = 4600
-test "$(sql upgraded -c "SELECT count(*) FROM wallet_transactions WHERE direction='debit' AND amount_minor=5400")" = 1
-test "$(sql upgraded -c "SELECT status FROM user_subscriptions WHERE id='00000000-0000-4000-8000-000000000092'")" = active
-echo 'Verified one wallet debit and active subscription after retry'
+sql upgraded <<'SQL'
+DO $$
+DECLARE
+  customer uuid;
+  sub constant uuid := '00000000-0000-4000-8000-000000000092';
+  paid uuid;
+BEGIN
+  SELECT id INTO STRICT customer FROM users WHERE email='sample@example.invalid';
+  SELECT id INTO STRICT paid FROM payments WHERE user_id=customer AND subscription_id=sub
+    AND method='wallet' AND status='succeeded' AND currency='IRR' AND amount_minor=5400
+    AND idempotency_key='rehearsal-wallet-92';
+  IF (SELECT count(*) FROM payments WHERE user_id=customer AND status='succeeded') <> 1
+    OR (SELECT count(*) FROM wallet_transactions WHERE user_id=customer AND direction='debit') <> 1
+    OR NOT EXISTS (SELECT FROM wallet_transactions WHERE user_id=customer AND payment_id=paid
+      AND direction='debit' AND currency='IRR' AND amount_minor=5400 AND balance_after_minor=4600)
+    OR (SELECT count(*) FROM user_subscriptions WHERE user_id=customer AND status='active') <> 1
+    OR NOT EXISTS (SELECT FROM user_subscriptions WHERE id=sub AND user_id=customer AND status='active')
+  THEN RAISE EXCEPTION 'Unexpected wallet retry outcome'; END IF;
+END $$;
+SQL
+echo 'Verified one debit, one successful payment and one active subscription after retry'
