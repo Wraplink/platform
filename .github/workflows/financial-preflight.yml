@@ -33,6 +33,8 @@ jobs:
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      - run: docker pull postgres:17-alpine
+      - run: python3 -B scripts/test-financial-rehearsal.py -v
       - run: bash scripts/test-crypto-compose.sh
       - run: bash scripts/test-financial-preflight.sh
         env:

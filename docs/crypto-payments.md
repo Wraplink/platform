@@ -1,5 +1,7 @@
 # Crypto checkout operations
 
+See the [secure database rehearsal toolkit](financial-rehearsal.md) for read-only inspection, backup, sanitization and offline recovery tests.
+
 Status — draft, disabled. Do not enable in production until engineering, security and compliance reviewers approve the exact deployment. No test requires moving funds.
 
 ## Eligibility

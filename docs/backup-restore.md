@@ -1,5 +1,7 @@
 # Production backup and restore
 
+See the [secure database rehearsal toolkit](financial-rehearsal.md) for read-only inspection, backup, sanitization and offline recovery tests.
+
 Backups include a PostgreSQL custom-format logical dump, the `mailqueue`, `mailkeys`, and `dnsqueryspool` Docker named volumes, generated non-secret platform configuration, and optional Let's Encrypt files. The `.env` secrets file is deliberately excluded; back it up separately in a secure secrets store. Edge nodes and external storage are not included.
 
 ## Install on Debian 13

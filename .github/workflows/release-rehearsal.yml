@@ -1,0 +1,48 @@
+name: Unified release rehearsal
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/finance-crypto-production-upgrade-rehearsal.md
+      - docs/edge-release.md
+      - scripts/test-release-rehearsal.sh
+      - .github/workflows/release-rehearsal.yml
+  pull_request:
+    paths:
+      - docs/finance-crypto-production-upgrade-rehearsal.md
+      - docs/edge-release.md
+      - scripts/test-release-rehearsal.sh
+      - .github/workflows/release-rehearsal.yml
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/backend
+          ref: main
+          path: services/backend
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Wraplink/web
+          ref: main
+          path: services/web
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/backend/go.mod
+          cache-dependency-path: services/backend/go.sum
+      - name: Exercise isolated restore, upgrade, disabled defaults and HTTP
+        run: bash scripts/test-release-rehearsal.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-image-identities
+          path: ${{ runner.temp }}/release-identities.txt
+          if-no-files-found: error

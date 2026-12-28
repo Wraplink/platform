@@ -12,6 +12,7 @@ on:
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
       - scripts/test-gaming-rollout.sh
+      - scripts/affinity/**
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -35,6 +36,7 @@ on:
       - scripts/deploy.sh
       - scripts/test-proxy-deploy-overlays.sh
       - scripts/test-gaming-rollout.sh
+      - scripts/affinity/**
       - scripts/checkout.sh
       - docs/environment-variables.md
       - .env.example
@@ -60,6 +62,7 @@ jobs:
           bash -n scripts/deploy.sh
           bash scripts/test-proxy-deploy-overlays.sh
           bash scripts/test-gaming-rollout.sh
+          python3 -m unittest discover -s scripts/affinity
           bash -n scripts/install-proxy-certbot-hook.sh
           bash -n scripts/checkout.sh
           grep -Eq '^for repo in .*\bedge-proxy\b' scripts/checkout.sh
@@ -106,13 +109,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: 4502742a08b2b4d839ecaeb8cf4af50220bcbf3d
+          ref: 76508291c7d3e088645ab4bba2a8f52d89a10033
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: 972cd568d680a26d5a7d79c2399c5f3810cc6ade
+          ref: b0483a0bc80b167a9223ea78ca9fe0ca8410f2bf
           path: edge-proxy
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -143,25 +146,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: c74f7a8a315a4494cb7e8f42746080f5f690c5ac
+          ref: 76508291c7d3e088645ab4bba2a8f52d89a10033
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-agent
-          ref: 9a9687a37ecccfffbfff99ead3e7c85253b942f6
+          ref: 58ca395971ba1b35bfd708f12619f5e35e58bd43
           path: edge-agent
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/dns-control
-          ref: a29f3ea39cac72b7c18bfefc53c0c70bc2114c92
+          ref: dc4deba34bbab2a9a513a312dd765b22ceac1b2c
           path: dns-control
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: fe69dfdb9ea4ea5b074af116750bf46c7cd59a0a
+          ref: b0483a0bc80b167a9223ea78ca9fe0ca8410f2bf
           fetch-depth: 0
           path: edge-proxy
           persist-credentials: false
