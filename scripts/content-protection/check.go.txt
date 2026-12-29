@@ -158,8 +158,14 @@ func main() {
 	go func() { must(upstream.ActivateAndServe()) }()
 	login()
 	ready(1)
+	// Policy acknowledgment can precede the DNS listener binding its socket.
+	wait(func() bool {
+		client := dns.Client{Timeout: time.Second}
+		_, _, err := client.Exchange(new(dns.Msg).SetQuestion("ready.test.", dns.TypeA), "127.0.0.1:1053")
+		return err == nil
+	})
 	failures := load(false)
-	query("127.0.0.1", "blocked.test", 1, 0, "93.184.216.34")
+	query("127.0.0.3", "blocked.test", 1, 0, "93.184.216.34")
 	c := connect("blocked.test", true)
 	policy(1, true)
 	profile("linkedin.com", true)
@@ -168,7 +174,7 @@ func main() {
 	if _, e := c.Read(make([]byte, 1)); e != io.EOF {
 		panic(fmt.Sprintf("tunnel revocation %v", e))
 	}
-	for _, ip := range []string{"127.0.0.1", "127.0.0.2"} {
+	for _, ip := range []string{"127.0.0.3", "127.0.0.2"} {
 		for _, t := range []uint16{1, 28, 5} {
 			query(ip, "sub.blocked.test", t, 5, "")
 			query(ip, "web.telegram.org", t, 5, "")
@@ -178,8 +184,8 @@ func main() {
 			query(ip, "www.youtube.com", t, 0, "restrict.youtube.com.")
 		}
 	}
-	query("127.0.0.1", "ok.blocked.test", 1, 0, "93.184.216.34")
-	query("127.0.0.1", "alias.test", 1, 5, "")
+	query("127.0.0.3", "ok.blocked.test", 1, 0, "93.184.216.34")
+	query("127.0.0.3", "alias.test", 1, 5, "")
 	connect("blocked.test", false).Close()
 	socks("blocked.test", false)
 	socks("web.whatsapp.com", false)
@@ -187,13 +193,16 @@ func main() {
 	connect("wechat.com", false).Close()
 	connect("linkedin.com", true).Close()
 	socks("ok.blocked.test", true)
+	if os.Getenv("LAB_LOAD") == "1" {
+		time.Sleep(61 * time.Second)
+	}
 	failures += load(true)
 	connect("ok.blocked.test", true).Close()
 	connect("www.google.com", true).Close()
 	policy(2, false)
 	profile("web.telegram.org", true)
 	connect("instagram.com", true).Close()
-	query("127.0.0.1", "blocked.test", 1, 0, "93.184.216.34")
+	query("127.0.0.3", "blocked.test", 1, 0, "93.184.216.34")
 	connect("blocked.test", true).Close()
 	if failures != 0 {
 		panic(fmt.Sprintf("%d failed load requests", failures))
@@ -229,7 +238,16 @@ func load(on bool) int64 {
 	if os.Getenv("LAB_LOAD") != "1" {
 		return 0
 	}
-	for _, count := range []int{1, 10, 50, 100, 500, 1000} {
+	// Authentication is limited to 600 attempts per minute across the backend.
+	// Keep the 1000 distinct peers in two independently measured waves.
+	for batch, count := range []int{1, 10, 50, 100, 500, 500, 500} {
+		offset := 0
+		if batch >= 4 {
+			time.Sleep(61 * time.Second)
+		}
+		if batch == 6 {
+			offset = 500
+		}
 		var wg sync.WaitGroup
 		lat := make([]time.Duration, count)
 		var fails atomic.Int64
@@ -248,13 +266,13 @@ func load(on bool) int64 {
 				}()
 				// One TCP DNS query plus a CONNECT per synthetic user. Distinct test
 				// clients exercise the existing per-source authentication budgets.
-				dc := dns.Client{Net: "tcp", Timeout: 12 * time.Second}
+				dc := dns.Client{Net: "tcp", Timeout: 12 * time.Second, Dialer: &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)}}}
 				res, _, e := dc.Exchange(new(dns.Msg).SetQuestion("ok.blocked.test.", 1), "127.0.0.1:1053")
 				must(e)
 				if res.Rcode != 0 || len(res.Answer) == 0 {
 					panic(fmt.Sprintf("DNS rcode %d", res.Rcode))
 				}
-				d := net.Dialer{Timeout: 12 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 30, byte(i/250), byte(i%250+1))}}
+				d := net.Dialer{Timeout: 12 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 30, byte((offset+i)/250), byte((offset+i)%250+1))}}
 				c, e := d.Dial("tcp", "127.0.0.1:8082")
 				must(e)
 				defer c.Close()
@@ -270,7 +288,7 @@ func load(on bool) int64 {
 		wg.Wait()
 		elapsed := time.Since(start)
 		slices.Sort(lat)
-		fmt.Printf("enabled=%t concurrency=%d errors=%d pairs/s=%.1f p50=%v p95=%v\n", on, count, fails.Load(), float64(int64(count)-fails.Load())/elapsed.Seconds(), lat[count/2], lat[count*95/100])
+		fmt.Printf("enabled=%t batch=%d concurrency=%d errors=%d pairs/s=%.1f p50=%v p95=%v\n", on, batch, count, fails.Load(), float64(int64(count)-fails.Load())/elapsed.Seconds(), lat[count/2], lat[count*95/100])
 
 		total += fails.Load()
 		after, rss := stats()

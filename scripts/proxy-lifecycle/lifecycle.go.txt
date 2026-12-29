@@ -15,6 +15,7 @@ import (
 
 	"crypto/tls"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	edge "github.com/Wraplink/edge-proxy"
 	"github.com/go-chi/chi/v5"
@@ -176,9 +177,11 @@ func TestConnectLifecycle(t *testing.T) {
 		})
 		api := httptest.NewTLSServer(mux)
 		defer api.Close()
-		old := http.DefaultTransport
-		http.DefaultTransport = api.Client().Transport
-		defer func() { http.DefaultTransport = old }()
+		// Trust httptest's shared localhost certificate only in this test process.
+		// Late settlement workers must never race a global transport replacement.
+		certFile := t.TempDir() + "/lab.pem"
+		check(os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}), 0600))
+		t.Setenv("SSL_CERT_FILE", certFile)
 		a := edge.Backend{URL: api.URL + base + "authenticate", NodeID: node, Token: token}
 		c := edge.Client{BaseURL: api.URL, NodeID: node, Token: token, Registry: &edge.Registry{}, Spool: &edge.Spool{Dir: t.TempDir()}}
 		up, err := net.Listen("tcp", "127.0.0.1:0")

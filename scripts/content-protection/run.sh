@@ -27,7 +27,7 @@ cp "$root/platform/config/"{backend.yml,dns-control.yaml,edge-agent.yml} "$tmp/"
 sed -i 's/allow_loopback_queries: true/allow_loopback_queries: false/' "$tmp/dns-control.yaml"
 sed -i 's/    - "127.0.0.1"/    - "192.0.2.21"/' "$tmp/edge-agent.yml"
 if [[ -n "${LAB_XRAY:-}" ]]; then install -m 755 "$LAB_XRAY" "$tmp/xray"; fi
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1,DNS:localhost -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext basicConstraints=critical,CA:FALSE -addext subjectAltName=IP:127.0.0.1,DNS:localhost -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
 cid=$(docker run --rm -d --network none -e LAB_LOAD="${LAB_LOAD:-0}" --cap-add NET_ADMIN --tmpfs /var/lib/postgresql/data:rw -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" -v "$tmp:/lab:ro" postgres:17-alpine)
 for i in {1..60};do
  if docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
