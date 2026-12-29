@@ -11,15 +11,15 @@ lab = json.load(sys.stdin)
 generator = """
 import {v2rayConfig} from './web/src/components/connection/v2ray.ts';
 import {readFileSync} from 'node:fs';
-const [mode, port] = JSON.parse(readFileSync(0));
-console.log(v2rayConfig(mode, {address:['tls','https'].includes(mode)?'localhost':'127.0.0.1', port:String(port)}, 'lab'));
+const [mode, port, core] = JSON.parse(readFileSync(0));
+console.log(v2rayConfig(mode, {address:['tls','https'].includes(mode)?'localhost':'127.0.0.1', port:String(port)}, 'lab', core));
 """
 
 
-def manual(mode, port):
+def manual(mode, port, core):
     server = dict(address="localhost" if mode in ("tls", "https") else "127.0.0.1", port=port)
     outbound = dict(protocol="http" if mode.startswith("http") else "socks",
-                    settings=dict(servers=[server]))
+                    settings=server if core == "xray" else dict(servers=[server]))
     if mode in ("https", "tls"):
         outbound["streamSettings"] = dict(network="tcp", security="tls",
                                           tlsSettings=dict(serverName="localhost"))
@@ -70,11 +70,11 @@ def exchange(core, config):
 
 
 for mode, port in lab["ports"].items():
-    generated = json.loads(subprocess.check_output(
-        ["node", "--no-warnings", "--input-type=module", "-e", generator],
-        input=json.dumps([mode, port]).encode()))
     for core in ("xray", "v2ray"):
-        for name, config in (("manual", manual(mode, port)), ("generated", generated)):
+        generated = json.loads(subprocess.check_output(
+            ["node", "--no-warnings", "--input-type=module", "-e", generator],
+            input=json.dumps([mode, port, core]).encode()))
+        for name, config in (("manual", manual(mode, port, core)), ("generated", generated)):
             print(core, mode, name, flush=True)
             if not exchange(core, config):
                 raise RuntimeError("unexpected tunnel result")

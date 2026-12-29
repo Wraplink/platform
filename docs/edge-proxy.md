@@ -299,3 +299,8 @@ The browser uses real authentication and entitlement handlers alongside fixture
 data for unrelated dashboard services. The lab substitutes peer addresses on
 loopback and checks HTTP CONNECT and SOCKS5 echo traffic, credential rejection,
 disconnect timing and settled bytes. Verify public routing separately.
+
+The dashboard defaults to V2Ray JSON with a servers array. For Xray 26.12.22
+and clients requiring flat outbound settings, enable the Xray toggle before
+copying the configuration or opening the QR guide. Both formats omit proxy
+credentials. The core lab was tested with V2Fly 5.53.0 and Xray 26.12.22.
