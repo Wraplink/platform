@@ -11,8 +11,8 @@ Release source is **main**. The following are observed GitHub main revisions and
 | Repo | Observed main revision | Main CI |
 |---|---|---|
 | Backend | 76508291c7d3e088645ab4bba2a8f52d89a10033 | [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed |
-| Web | 632ab393baa8982c8e4f0944a1d32c123f383026 | [52120656126](https://github.com/WrapLink/web/actions/runs/52120656126) passed |
-| Platform (base before rehearsal toolkit #93) | a2c3d8dc874059dae2ab82b00d89128200256deb | [Finance](https://github.com/WrapLink/platform/actions/runs/52121830592), [Proxy/affinity](https://github.com/WrapLink/platform/actions/runs/52121830578) passed; refresh #93 merge CI and record actual main in rehearsal |
+| Web | 0e0791fba3fe2f0f4e47d9ccf044a775aadac835 | [52377508556](https://github.com/WrapLink/web/actions/runs/52377508556) passed |
+| Platform | a2f1093801c6e4c10679de91606b02e4730333ce | [Financial upgrade checks](https://github.com/Wraplink/platform/actions/runs/52303362232) passed after #93 |
 | DNS Control | dc4deba34bbab2a9a513a312dd765b22ceac1b2c | [52120261375](https://github.com/WrapLink/dns-control/actions/runs/52120261375) passed |
 | Edge Agent | 58ca395971ba1b35bfd708f12619f5e35e58bd43 | [51973278900](https://github.com/WrapLink/edge-agent/actions/runs/51973278900) passed |
 | Edge Proxy | b0483a0bc80b167a9223ea78ca9fe0ca8410f2bf | [50618557968](https://github.com/WrapLink/edge-proxy/actions/runs/50618557968) passed |
@@ -138,7 +138,7 @@ A qualified data owner must sanitize a copy in an authorized disconnected enviro
 
 ## 5. Isolated database rehearsal
 
-Use a dedicated non-production Docker host, no shared daemon, no production mounts, no route or credentials to production. Before this documentation/script PR merges, obtain its reviewed script separately; candidate source remains main. In the lab clone, after reviewing the PR, run the following only if the script is not on main: fetch origin docs/finance-release-rehearsal-20261227 and create a separate worktree for the rehearsal tooling (the commands below include this). Run from the Platform lab checkout.
+Use a dedicated non-production Docker host, no shared daemon, no production mounts, no route or credentials to production. Use reviewed main including #94 for production-derived testing. See the linked rehearsal toolkit for the automated application checks. Run from the Platform lab checkout.
 
 ~~~bash
 set -Eeuo pipefail
@@ -166,11 +166,7 @@ read -rp 'New private evidence directory (must not exist): ' EVIDENCE
 # export WRAPLINK_LAB_POSTGRES_IMAGE=<actual-loaded-image-ID-or-registry-digest>
 # export WRAPLINK_LAB_MIGRATE_IMAGE=<reviewed-image-ID-or-registry-digest>
 REHEARSAL="$PWD/scripts/rehearse-financial-database.sh"
-if [[ ! -f "$REHEARSAL" ]]; then
-  git fetch origin docs/finance-release-rehearsal-20261227
-  git worktree add --detach ../platform-rehearsal-tools FETCH_HEAD
-  REHEARSAL="$(realpath ../platform-rehearsal-tools/scripts/rehearse-financial-database.sh)"
-fi
+test -f "$REHEARSAL"
 WRAPLINK_DISCARD_LAB=YES WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPROVED=YES \
   bash "$REHEARSAL" "$PWD/services/backend" "$DUMP" "$HASH" "$EVIDENCE"
 ~~~

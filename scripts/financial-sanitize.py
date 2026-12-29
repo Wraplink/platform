@@ -12,6 +12,7 @@ import signal
 import time
 
 MANIFEST = '690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646'
+EMAIL_SCHEMA = '2748ccd0afda0257d69b97bf013e7cbd05a6442448e9624ecfedc37f1075b275'
 # Every object (including omitted ones) must match the pinned migrations.
 # A column absent from this projection never carries source data.
 POLICY = {
@@ -165,7 +166,7 @@ BEGIN
   ELSIF k='validity' THEN v:=to_jsonb((v#>>'{}')::tstzrange);
   ELSIF k IN ('strategy','basis','payer','method','display_format') AND
     v#>>'{}' IN ('fixed','catalog','rate','order','net','gross','customer','merchant','card','isp','crypto','symbol','code','name','toman') THEN NULL;
-  ELSIF k IN ('code','source','jurisdiction','gateway_code','name','symbol') THEN v:=to_jsonb(scrub.token(v#>>'{}'));
+  ELSIF k IN ('code','source','jurisdiction','gateway_code','name','symbol') AND jsonb_typeof(v)='string' THEN v:=to_jsonb(scrub.token(v#>>'{}'));
   ELSE RAISE EXCEPTION 'unreviewed quote field'; END IF;
   result:=result||jsonb_build_object(k,v);
  END LOOP;
@@ -221,6 +222,15 @@ def verify(path, expected):
 
 def compare(actual, expected):
     require(actual == expected, 'Unexpected schema, columns, constraints or indexes')
+
+
+def install_notification_schema(sql, backend):
+    # Optional Backend startup DDL is outside the numbered migrations.
+    # Only install the reviewed schema on the reference. Never copy its rows.
+    if sql('raw', "SELECT to_regclass('public.email_notification_outbox') IS NOT NULL") == 't':
+        ddl = (backend/'internal/emailnotifications/schema.sql').read_bytes()
+        require(hashlib.sha256(ddl).hexdigest() == EMAIL_SCHEMA, 'Unreviewed notification schema')
+        sql('reference', ddl.decode() + "\nUPDATE email_notification_global SET enabled=false;")
 
 
 def project(sql, docker, pg, report):
@@ -340,11 +350,13 @@ def main():
         docker('exec',pg,'/tmp/migrate','-path','/tmp/migrations','-database',
                'postgres://postgres@/reference?host=/var/run/postgresql&sslmode=disable','goto',str(v))
         stage = 'allowlist projection'
+        install_notification_schema(sql, backend)
         # Normalize PostgreSQL array casts through the same dump/restore cycle.
         docker('exec',pg,'sh','-ec','set -o pipefail; pg_dump -Fc -U postgres reference | pg_restore -1 -e -U postgres -d clean')
-        require(sql('raw',"SELECT enabled FROM payment_method_settings WHERE method='crypto'")=='f','Crypto enabled')
-        if v>=148:
-            require(sql('raw',"SELECT policy->>'Enabled' FROM crypto_settings")=='false','Crypto policy enabled')
+        if v >= 147:
+            sql('raw', Path(__file__).with_name('financial-preflight.sql').read_text())
+        else:
+            require(sql('raw',"SELECT enabled FROM payment_method_settings WHERE method='crypto'")=='f','Crypto enabled')
         project(sql,docker,pg,report)
         stage = 'constraint validation'
         tmp = out/'quarantine.partial'

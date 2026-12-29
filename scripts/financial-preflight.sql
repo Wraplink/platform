@@ -1,17 +1,35 @@
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
 DO $$
+DECLARE
+ v bigint;
 BEGIN
+ SELECT version INTO STRICT v FROM schema_migrations;
+ IF v IS NULL OR v NOT BETWEEN 147 AND 149 OR EXISTS (
+   SELECT FROM schema_migrations WHERE dirty IS DISTINCT FROM false
+ ) THEN RAISE EXCEPTION 'dirty or unreviewed financial schema'; END IF;
  IF (SELECT count(*) FROM financial_settings)<>1 OR EXISTS(
-   SELECT FROM financial_settings WHERE multicurrency OR tax_enabled OR fees_enabled
+   SELECT FROM financial_settings WHERE multicurrency IS DISTINCT FROM false
+   OR tax_enabled IS DISTINCT FROM false OR fees_enabled IS DISTINCT FROM false
  ) THEN RAISE EXCEPTION 'initial rollout requires all finance switches off'; END IF;
- IF NOT EXISTS(SELECT FROM payment_method_settings WHERE method='crypto' AND enabled IS FALSE) THEN
-  RAISE EXCEPTION 'initial rollout requires disabled crypto payment method';
+ IF (SELECT count(*) FROM payment_method_settings WHERE method='crypto') <> 1 OR
+    EXISTS (SELECT FROM payment_method_settings WHERE method='crypto' AND enabled IS DISTINCT FROM false)
+ THEN RAISE EXCEPTION 'initial rollout requires disabled crypto payment method'; END IF;
+ -- Required tables must exist at their migration version. A missing relation
+ -- aborts the transaction instead of silently skipping its safety check.
+ IF v >= 148 THEN
+  IF (SELECT count(*) FROM crypto_settings) <> 1 OR NOT EXISTS (
+    SELECT FROM crypto_settings WHERE singleton AND policy->'Enabled' = 'false'::jsonb
+  ) THEN RAISE EXCEPTION 'initial rollout requires disabled crypto policy'; END IF;
+ ELSIF to_regclass('crypto_settings') IS NOT NULL THEN
+  RAISE EXCEPTION 'unexpected crypto policy before migration 148';
  END IF;
- IF to_regclass('crypto_settings') IS NOT NULL THEN
-  IF (SELECT count(*) FROM crypto_settings)<>1 OR EXISTS(SELECT FROM crypto_settings WHERE policy->'Enabled' IS DISTINCT FROM 'false'::jsonb) THEN
-   RAISE EXCEPTION 'initial rollout requires disabled crypto policy';
-  END IF;
+ IF v >= 149 THEN
+  IF (SELECT count(*) FROM network_domain_policy_revision) <> 1 OR NOT EXISTS (
+    SELECT FROM network_domain_policy_revision WHERE singleton AND edge_settings->'enabled' = 'false'::jsonb
+  ) THEN RAISE EXCEPTION 'initial rollout requires disabled edge affinity'; END IF;
+ ELSIF to_regclass('network_edge_affinity') IS NOT NULL THEN
+  RAISE EXCEPTION 'unexpected affinity schema before migration 149';
  END IF;
  IF to_regclass('financial_preference') IS NULL OR to_regclass('financial_reservation') IS NULL OR to_regclass('financial_settlement') IS NULL OR to_regclass('financial_report') IS NULL OR to_regclass('financial_plan_prices') IS NULL THEN
   RAISE EXCEPTION 'financial migrations incomplete';
