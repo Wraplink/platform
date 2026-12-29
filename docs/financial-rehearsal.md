@@ -41,7 +41,7 @@ plan. Never change production flags to satisfy a rehearsal.
 
 ## 1. Operator on the central server
 
-Stage reviewed Platform main (including PR #93) as a separate checkout at
+Stage the reviewed #94 head for pre-merge testing, or Platform main after it contains #94, as a separate checkout at
 `/opt/wraplink/rehearsal-tools` and a clean, verified Backend main at
 `/opt/wraplink/rehearsal-backend`. Do not switch the live checkout. Confirm the
 mounted, encrypted, operator-only filesystem at `/mnt/secure` with the storage
@@ -200,6 +200,58 @@ crypto and 149 affinity when pending. The 144 replay is disposable only.
 The runner compares all original columns plus currency totals, restores both
 archives into fresh databases, and checks candidate and previous application
 health, English, Persian, plans and disabled crypto. Previous images run on both an independent upgraded copy and the restored original schema. SKIPPED is never app approval.
+
+## Synthetic verification on 2026-12-28
+
+The networkless VM used three vCPUs, 8 GiB RAM and a 22 GiB virtual disk.
+These are fixture resources. Size the production-derived lab from measured
+database size, available RAM, temporary sort space and WAL growth.
+
+* Backend `76508291c7d3e088645ab4bba2a8f52d89a10033`, Platform base
+  `a2f1093801c6e4c10679de91606b02e4730333ce`, DNS Control
+  `dc4deba34bbab2a9a513a312dd765b22ceac1b2c`. All 207 reviewed SQL files
+  matched. No version above 149 was present.
+* The 138–149 fixture run used Web `632ab393baa8982c8e4f0944a1d32c123f383026`.
+  Forward migrations totaled 6.870 seconds, excluding 144 down/replay.
+  Initial, rollback and upgraded restores took 1.374, 1.351 and 1.860 seconds.
+  Nine comparisons were empty. The USD and IRR totals, discount redemption,
+  receipt, pending subscriptions and maximum signed bigint wallet survived.
+* After Web changed to `0e0791fba3fe2f0f4e47d9ccf044a775aadac835`, its rebuilt
+  image passed the schema 149 app probes. The previous pair also passed.
+  [Web CI](https://github.com/Wraplink/web/actions/runs/52377508556) passed
+  212 browser tests including the themed confirmation dialog, mobile Persian
+  RTL, checkout and receipt review on Chromium and WebKit.
+* The reporting test needs Backend's optional notification schema. For a fresh
+  disposable reporting fixture only, after migrating the isolated test database,
+  load the pinned DDL before running the test. This does not start a mail worker.
+
+~~~bash
+cd /opt/wraplink/rehearsal-backend
+test "$(sha256sum internal/emailnotifications/schema.sql | cut -c1-64)" = 2748ccd0afda0257d69b97bf013e7cbd05a6442448e9624ecfedc37f1075b275
+: "${OPERATIONS_TEST_DATABASE_URL:?disposable offline reporting fixture only}"
+psql -X -v ON_ERROR_STOP=1 -1 "$OPERATIONS_TEST_DATABASE_URL" -f internal/emailnotifications/schema.sql -c 'UPDATE email_notification_global SET enabled=false'
+go test -count=1 -v -run '^TestOperationsDatabase$' ./internal/payments
+~~~
+
+The populated 149 fixture retained one capture, three quotes, three invoices
+and two refunds totaling 838 minor units. The payment attempt total was 838,
+including 75 tax and 13 customer fee. The outbox canary was absent after restore.
+The simulated provider test used its own disposable database. Do not copy test
+settings to an application rehearsal or a production database.
+
+| Offline image | Local image ID (SHA-256) |
+|---|---|
+| Backend | `fe887f3d249b28c2f6745172e5ab2d60e6ae173f16cca8bd41fdc44ecacf3ff0` |
+| Web before dialog update | `0a0b183c5473c8d3a4e2b8936b670f300b992e38072bfed9d7f27c91fdbe01d3` |
+| Web after dialog update | `75d956e86b12803f8c79e45e24caebdc53c33b8a688a9a7d6e03dd77fb02733a` |
+| Previous Backend fixture | `07fefdfb4728b78da0c10cb9bbcc16d094f8582a3d5d20f6c8454f26534ac24e` |
+| Previous Web fixture | `cd2f00475f48d79d62751c17af9e4702f71861e30fe7737eff644c1294ef1a7a` |
+| PostgreSQL 17 Alpine | `14ade0acda6af2a51c3d6710bc2b8a16f12e58eb147907ec754ae7c332cb8178` |
+| migrate v4.18.3 | `f194dc3d82fe3b74e9b3fb9fbcc59df905a74269cb709caee7cac0f8dddbca74` |
+
+These local image IDs identify synthetic builds. Capture the production image
+IDs independently. Repeat recovery with those exact previous images before
+approving release.
 
 ## Failure handling and production gates
 

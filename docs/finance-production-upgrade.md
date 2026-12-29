@@ -11,7 +11,7 @@ Release source is **main**. The following are observed GitHub main revisions and
 | Repo | Observed main revision | Main CI |
 |---|---|---|
 | Backend | 76508291c7d3e088645ab4bba2a8f52d89a10033 | [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed |
-| Web | 0e0791fba3fe2f0f4e47d9ccf044a775aadac835 | [52377508556](https://github.com/WrapLink/web/actions/runs/52377508556) verify latest result |
+| Web | 0e0791fba3fe2f0f4e47d9ccf044a775aadac835 | [52377508556](https://github.com/WrapLink/web/actions/runs/52377508556) passed |
 | Platform | a2f1093801c6e4c10679de91606b02e4730333ce | [Financial upgrade checks](https://github.com/Wraplink/platform/actions/runs/52303362232) passed after #93 |
 | DNS Control | dc4deba34bbab2a9a513a312dd765b22ceac1b2c | [52120261375](https://github.com/WrapLink/dns-control/actions/runs/52120261375) passed |
 | Edge Agent | 58ca395971ba1b35bfd708f12619f5e35e58bd43 | [51973278900](https://github.com/WrapLink/edge-agent/actions/runs/51973278900) passed |
@@ -138,7 +138,7 @@ A qualified data owner must sanitize a copy in an authorized disconnected enviro
 
 ## 5. Isolated database rehearsal
 
-Use a dedicated non-production Docker host, no shared daemon, no production mounts, no route or credentials to production. Use reviewed main including #93. See the linked rehearsal toolkit for the automated application checks. Run from the Platform lab checkout.
+Use a dedicated non-production Docker host, no shared daemon, no production mounts, no route or credentials to production. Use reviewed main including #94 for production-derived testing. See the linked rehearsal toolkit for the automated application checks. Run from the Platform lab checkout.
 
 ~~~bash
 set -Eeuo pipefail

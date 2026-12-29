@@ -224,6 +224,15 @@ def compare(actual, expected):
     require(actual == expected, 'Unexpected schema, columns, constraints or indexes')
 
 
+def install_notification_schema(sql, backend):
+    # Optional Backend startup DDL is outside the numbered migrations.
+    # Only install the reviewed schema on the reference. Never copy its rows.
+    if sql('raw', "SELECT to_regclass('public.email_notification_outbox') IS NOT NULL") == 't':
+        ddl = (backend/'internal/emailnotifications/schema.sql').read_bytes()
+        require(hashlib.sha256(ddl).hexdigest() == EMAIL_SCHEMA, 'Unreviewed notification schema')
+        sql('reference', ddl.decode() + "\nUPDATE email_notification_global SET enabled=false;")
+
+
 def project(sql, docker, pg, report):
     for query in (CATALOG, RULES):
         compare(sql('raw', query), sql('clean', query))
@@ -341,12 +350,7 @@ def main():
         docker('exec',pg,'/tmp/migrate','-path','/tmp/migrations','-database',
                'postgres://postgres@/reference?host=/var/run/postgresql&sslmode=disable','goto',str(v))
         stage = 'allowlist projection'
-        # Optional Backend startup DDL is outside the numbered migrations.
-        # Only install the reviewed schema on the reference. Never copy its rows.
-        if sql('raw', "SELECT to_regclass('public.email_notification_outbox') IS NOT NULL") == 't':
-            ddl = (backend/'internal/emailnotifications/schema.sql').read_bytes()
-            require(hashlib.sha256(ddl).hexdigest() == EMAIL_SCHEMA, 'Unreviewed notification schema')
-            sql('reference', ddl.decode() + "\nUPDATE email_notification_global SET enabled=false;")
+        install_notification_schema(sql, backend)
         # Normalize PostgreSQL array casts through the same dump/restore cycle.
         docker('exec',pg,'sh','-ec','set -o pipefail; pg_dump -Fc -U postgres reference | pg_restore -1 -e -U postgres -d clean')
         if v >= 147:
