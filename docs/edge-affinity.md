@@ -39,6 +39,6 @@ Use disposable PostgreSQL only. With TEST_DATABASE_URL set to a fully migrated c
 - [ ] Use separate IPv4-only and dual-stack clients. Repeat parallel A/AAAA for related names across both controllers after TTL expiry, lease renewal, policy refresh and controller restart. Check normal, blocked, wildcard, explicit SNI, Specific IP, Full Route, Gaming Selective and Hijack All, and Developer rules.
 - [ ] Check Google sign-in, YouTube browsing, seeks and multiple simultaneous streams. Record actual ingress and egress for each connection.
 - [ ] Check PSN sign-in, EA Sports FC sign-in, matchmaking, a complete online match, voice chat and NAT traversal. Verify assigned TCP and UDP paths.
-- [ ] Verify HTTP, HTTPS and SOCKS5 authentication, PS5 IP authorization and revocation. Test shared NAT ambiguity, inactivity, disconnect, reconnect and expired quotas.
+- [ ] Verify HTTP, HTTPS, SOCKS5 and PS5 access only during an acknowledged session on the selected node. Test shared NAT ambiguity, inactivity, disconnect, reconnect and expired quotas.
 - [ ] In staging drain one region, simulate heartbeat loss and database outage, confirm bounded replacement and no automatic failback, then compare cached and new connections. Do not disrupt production.
 - [ ] Reconcile per-user bytes, holds, journal replay, idempotent settlement, quota limits and session history before and after the exercise. Record discrepancies and stop rollout on unexplained differences.

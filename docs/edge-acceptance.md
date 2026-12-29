@@ -76,7 +76,7 @@ SQL
 
 - Sign into Google and YouTube with test accounts. Start two streams, seek and change resolution. Compare actual video requests, agent ingress and origin egress. Verify unrelated normal, blocked, explicit IP and Full Route rules separately against their own policy.
 - On the test console sign into PSN and EA FC, check NAT, matchmaking, voice and a full private match. Correlate per-flow TCP and UDP bytes at both ends. DNS over UDP alone says nothing about game UDP. For a controlled UDP echo service routed by the test policy run the following from the client. Repeat with the IPv6 address. Require an exact echo and the expected source at the server.
-- For Proxy use 0600 curl config files containing the approved proxy URL and test credentials for HTTP, HTTPS and socks5h respectively. Include the correct CA. The controlled HTTPS endpoint must report the expected egress IP. Repeat with revoked credentials and require denial. Verify no proxy bypass. Proxy egress can differ from SNI.
+- For Proxy use HTTP, HTTPS and socks5h URLs without user information. Confirm denial before Connect, then select the node and wait for Connected from the same public IP. Include the correct CA. The controlled HTTPS endpoint must report the expected egress IP. Disconnect and require denial, including with obsolete credentials. Verify no proxy bypass. Proxy egress can differ from SNI.
 - From each agent query the configured upstream directly and test both egress families. Compare the ISP recursive cache only for names that resolver is authorized to see. A public resolver may legitimately return origin addresses. Never send private names to it.
 
 ```bash

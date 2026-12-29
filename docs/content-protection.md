@@ -19,7 +19,7 @@ An enrolled node without initial policy refuses forwarding until it obtains vali
 
 ## Coverage and limitations
 
-Authority checks, credential/IP grants, subscription expiry, quota, CIDRs and existing rejected policies remain mandatory. Domain denial precedes routing. Exceptions affect only adult categorization. DNS and Proxy resolve explicit restricted hosts without changing TLS identity. A failed restricted lookup cannot use an unrestricted answer. Agent refuses stale direct SNI/route attempts for forced names and uses grant mode with the leased edge address, protocol and ports. No global port 443 filter or shared origin CIDR block is installed.
+Authority checks, acknowledged IP sessions, subscription expiry, quota, CIDRs and existing rejected policies remain mandatory. Domain denial precedes routing. Exceptions affect only adult categorization. DNS and Proxy resolve explicit restricted hosts without changing TLS identity. A failed restricted lookup cannot use an unrestricted answer. Agent refuses stale direct SNI/route attempts for forced names and uses grant mode with the leased edge address, protocol and ports. No global port 443 filter or shared origin CIDR block is installed.
 
 Direct IPs lack a trustworthy domain. The numeric restriction is optional and applies to Proxy. Domain aliases, encrypted DNS, VPN and unsupported-search endpoint lists are necessarily incomplete. Encrypted ClientHello, unrelated external resolvers, application caches and off-network traffic limit attribution. This feature does not decrypt TLS, inspect individual images or posts, or guarantee filtering of traffic outside WrapLink.
 
@@ -43,7 +43,7 @@ Bump the catalog version and date, preserve stable IDs, copy the file to each no
 
 DNS sees managed queries, aliases and forwarded address answers. Agent uses visible SNI, numeric upstream candidates and assigned Full Route TCP/UDP leases. Proxy checks HTTP authority, CONNECT, SOCKS destinations, aliases and resolved addresses before dialing and revalidates open tunnels. WrapLink V2Ray profiles use those same HTTP or SOCKS outbounds. No TLS interception or payload inspection. ECH, unrelated relays, shared IPs, unlisted federated instances, third-party proxies, overlapping app infrastructure and traffic outside managed paths limit coverage. External DNS alone cannot hide a known dedicated IP from the proxy. No claim of complete blocking.
 
-For an optional V2Ray-compatible client check set LAB_XRAY to a trusted static Linux Xray executable before running the disposable lab. It uses an isolated SOCKS outbound with fixture credentials and verifies echo access before and after deselection. No live provider is contacted.
+For an optional V2Ray-compatible client check set LAB_XRAY to a trusted static Linux Xray executable before running the disposable lab. It uses an isolated SOCKS outbound with no credentials from an authorized fixture address and verifies echo access before and after deselection. No live provider is contacted.
 
 The session-only lab uses separate Developer DNS and Proxy peer addresses.
 It trusts a disposable non-CA TLS leaf inside the test container. It waits for
