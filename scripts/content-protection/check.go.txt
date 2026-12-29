@@ -2,13 +2,14 @@ package main
 
 import (
 	"bufio"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"github.com/miekg/dns"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -96,11 +97,10 @@ func query(ip, name string, t uint16, code int, target string) {
 	}
 }
 func connect(name string, allowed bool) net.Conn {
-	c, e := net.DialTimeout("tcp", "127.0.0.1:8443", time.Second)
+	c, e := net.DialTimeout("tcp", "127.0.0.1:8082", time.Second)
 	must(e)
 	c.SetDeadline(time.Now().Add(8 * time.Second))
-	credential := base64.StdEncoding.EncodeToString([]byte("fixture:" + os.Getenv("POSTGRES_PASSWORD")))
-	fmt.Fprintf(c, "CONNECT %s:9443 HTTP/1.1\r\nHost: %s:9443\r\nProxy-Authorization: Basic %s\r\n\r\n", name, name, credential)
+	fmt.Fprintf(c, "CONNECT %s:9443 HTTP/1.1\r\nHost: %s:9443\r\n\r\n", name, name)
 	resp, e := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: "CONNECT"})
 	must(e)
 	if allowed && resp.StatusCode != 200 || !allowed && resp.StatusCode != 403 {
@@ -110,6 +110,12 @@ func connect(name string, allowed bool) net.Conn {
 	return c
 }
 func main() {
+	if os.Args[1] == "gateway" {
+		target, err := url.Parse("http://127.0.0.1:7080")
+		must(err)
+		must(http.ListenAndServeTLS("127.0.0.1:7443", "/lab/cert.pem", "/lab/key.pem", httputil.NewSingleHostReverseProxy(target)))
+		return
+	}
 	if os.Args[1] == "setup" {
 		wait(func() bool {
 			c, e := net.DialTimeout("tcp", "127.0.0.1:7080", time.Second)
@@ -196,7 +202,7 @@ func main() {
 }
 
 func socks(host string, allowed bool) {
-	c, e := net.DialTimeout("tcp", "127.0.0.1:1080", 3*time.Second)
+	c, e := net.DialTimeout("tcp", "127.0.0.1:1081", 3*time.Second)
 	must(e)
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -208,15 +214,8 @@ func socks(host string, allowed bool) {
 		must(e)
 		return b[1]
 	}
-	if send([]byte{5, 1, 2}, 2) != 2 {
+	if send([]byte{5, 1, 0}, 2) != 0 {
 		panic("SOCKS negotiation")
-	}
-	pass := os.Getenv("POSTGRES_PASSWORD")
-	auth := append([]byte{1, 7}, []byte("fixture")...)
-	auth = append(auth, byte(len(pass)))
-	auth = append(auth, pass...)
-	if send(auth, 2) != 0 {
-		panic("SOCKS authentication")
 	}
 	packet := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
 	packet = append(packet, 36, 227)
@@ -256,12 +255,11 @@ func load(on bool) int64 {
 					panic(fmt.Sprintf("DNS rcode %d", res.Rcode))
 				}
 				d := net.Dialer{Timeout: 12 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 30, byte(i/250), byte(i%250+1))}}
-				c, e := d.Dial("tcp", "127.0.0.1:8443")
+				c, e := d.Dial("tcp", "127.0.0.1:8082")
 				must(e)
 				defer c.Close()
 				c.SetDeadline(time.Now().Add(12 * time.Second))
-				credential := base64.StdEncoding.EncodeToString([]byte("fixture:" + os.Getenv("POSTGRES_PASSWORD")))
-				fmt.Fprintf(c, "CONNECT ok.blocked.test:9443 HTTP/1.1\r\nHost: ok.blocked.test:9443\r\nProxy-Authorization: Basic %s\r\n\r\n", credential)
+				fmt.Fprintf(c, "CONNECT ok.blocked.test:9443 HTTP/1.1\r\nHost: ok.blocked.test:9443\r\n\r\n")
 				resp, e := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: "CONNECT"})
 				must(e)
 				if resp.StatusCode != 200 {

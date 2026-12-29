@@ -1,14 +1,18 @@
 package proxycredentials
 
 import (
+	"backend/internal/auth"
+	"backend/internal/config"
 	"backend/internal/networkentitlement"
 	"backend/internal/networksessions"
+	loginpassword "backend/internal/password"
 	"backend/internal/requestcontext"
 	"backend/internal/security"
+	userapi "backend/internal/user"
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
+
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -22,7 +26,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
+	osexec "os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,7 +90,7 @@ func TestConnectLifecycle(t *testing.T) {
 	store := Store{DB: db}
 	repo := networkentitlement.NewRepository(db)
 	for i, unlimited := range []bool{true, false} {
-		ip := net.ParseIP([]string{"11.22.33.44", "11.22.33.45"}[i])
+		ip := net.ParseIP([]string{"11.22.33.44", "2001:db8::45"}[i])
 		node := "proxy-" + uuid.NewString()
 		token := strings.Repeat("x", 32)
 		user, plan, sub := uuid.New(), uuid.New(), uuid.New()
@@ -105,8 +109,7 @@ func TestConnectLifecycle(t *testing.T) {
 		exec("insert into plans(id,code,name,price_minor,currency,duration_days,data_limit_bytes,unlimited_bandwidth) values($1,$2,'test',0,'USD',1,$3,$4)", plan, plan.String(), limit, unlimited)
 		exec("insert into user_subscriptions(id,user_id,plan_id,plan_code,plan_name,price_minor,currency,duration_days,data_limit_bytes,unlimited_bandwidth,status,starts_at,expires_at) values($1,$2,$3,$4,'test',0,'USD',1,$5,$6,'active',now(),now()+interval '1 day')", sub, user, plan, plan.String(), limit, unlimited)
 		check(repo.SetMode(ctx, user, networkentitlement.ConnectionModeProxy))
-		_, err = repo.Activate(ctx, user, ip, uuid.Nil)
-		check(err)
+
 		h := Handler{Store: store, NodeTokens: map[string]string{node: token}}
 		mux := http.NewServeMux()
 		const base = "/api/v1/internal/network/proxy/"
@@ -116,6 +119,7 @@ func TestConnectLifecycle(t *testing.T) {
 		mux.HandleFunc(base+"usage/activate", h.ActivateUsage)
 		mux.HandleFunc(base+"sessions/commands", h.Commands)
 		mux.HandleFunc(base+"sessions/ack", h.Acknowledge)
+		mux.HandleFunc(base+"sessions/applied", h.ApplyBindings)
 		var failures atomic.Int32
 		mux.HandleFunc(base+"usage/settle", func(w http.ResponseWriter, r *http.Request) {
 			if failures.Load() > 0 {
@@ -191,33 +195,6 @@ func TestConnectLifecycle(t *testing.T) {
 		}()
 		var total int
 		var rotations atomic.Int32
-		if os.Getenv("TEST_PROXY_CORES") == "1" {
-			credential, err := store.Rotate(ctx, user)
-			check(err)
-			if !unlimited {
-				credential.Password = `p:@" /?#%+\` + credential.Password[11:]
-				hash := sha256.Sum256([]byte(credential.Password))
-				exec("UPDATE proxy_credentials SET secret_hash=$1 WHERE id=$2", hash[:], credential.ID)
-			}
-			check(runCores(t, a, &c, credential, ip, up.Addr()))
-			// Four transports × two cores × two profile sources × 16 bytes per exchange.
-			const perMethod = 4 * 2 * 2 * 16
-			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-				var used, passwordBytes, online, open int
-				check(db.QueryRow(ctx, `SELECT used_bytes,
-					(SELECT coalesce(sum(upload_bytes+download_bytes),0) FROM proxy_usage_reservations WHERE credential_id=$2),
-					(SELECT count(*) FROM network_sessions WHERE subscription_id=$1 AND state='online'),
-					(SELECT count(*) FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NULL)
-					FROM user_subscriptions WHERE id=$1`, sub, credential.ID).Scan(&used, &passwordBytes, &online, &open))
-				if used == 2*perMethod && passwordBytes == perMethod && online+open == 0 {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("used=%d password bytes=%d online=%d open=%d", used, passwordBytes, online, open)
-				}
-			}
-			continue
-		}
 		newProxy := func(fast bool) *httptest.Server {
 			server := edge.Server{Plaintext: true, AllowRequest: edge.Limiter().Allow, AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, Context: ctx, HandshakeTimeout: 10 * time.Second, Dial: func(ctx context.Context, target string) (net.Conn, error) {
 				if os.Getenv("TEST_PARTIAL_DNS") == "1" {
@@ -254,6 +231,163 @@ func TestConnectLifecycle(t *testing.T) {
 			proxy.Listener = testListener{proxy.Listener, &net.TCPAddr{IP: ip, Port: 12345}}
 			proxy.Start()
 			return proxy
+		}
+
+		trusted, err := security.NewTrustedProxy(nil)
+		check(err)
+		dashboard := networkentitlement.NewHandler(networkentitlement.NewService(repo), trusted, "")
+		connect := func() {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for range 100 {
+					time.Sleep(30 * time.Millisecond)
+					if _, e := c.PollCommands(ctx); e != nil {
+						return
+					}
+					var active bool
+					if db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM active_proxy_ip_authorizations WHERE user_id=$1)", user).Scan(&active) == nil && active {
+						return
+					}
+				}
+			}()
+			req := httptest.NewRequest("POST", "/?proxyNode="+node, nil)
+			req.RemoteAddr = net.JoinHostPort(ip.String(), "54321")
+			w := httptest.NewRecorder()
+			dashboard.Activate(w, req.WithContext(requestcontext.WithUserID(ctx, user)))
+			<-done
+			if w.Code != 200 {
+				t.Fatalf("connect: %d %s", w.Code, w.Body)
+			}
+		}
+		deny := func(peer net.IP, agent edge.Backend, header string) {
+			listener := httptest.NewUnstartedServer(edge.Server{Context: ctx, AuthorizeIP: agent.ValidateIP, Renew: agent.Renew, Accounting: &c, HandshakeTimeout: 3 * time.Second, Dial: func(context.Context, string) (net.Conn, error) { panic("unauthorized dial") }})
+			listener.Listener = testListener{listener.Listener, &net.TCPAddr{IP: peer, Port: 1234}}
+			listener.Start()
+			defer listener.Close()
+			conn, e := net.Dial("tcp", listener.Listener.Addr().String())
+			check(e)
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			fmt.Fprintf(conn, "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n%s\r\n", header)
+			resp, e := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "CONNECT"})
+			check(e)
+			if resp.StatusCode != 403 {
+				t.Fatalf("wanted 403, got %d", resp.StatusCode)
+			}
+		}
+		if os.Getenv("TEST_DASHBOARD") == "1" {
+			check(repo.SetMode(ctx, user, networkentitlement.ConnectionModeGaming))
+			check(store.RegisterNode(ctx, node, "test", 200, 8080, 1081))
+			loginSecret := uuid.NewString() + "A1!"
+			hash, e := loginpassword.Hash(loginSecret)
+			check(e)
+			exec("INSERT INTO user_credentials(user_id,password_hash) VALUES ($1,$2)", user, hash)
+			var cfg config.Config
+			cfg.Security.JWTSecret = uuid.NewString() + uuid.NewString()
+			cfg.Security.AccessTokenTTL = 15 * time.Minute
+			cfg.Security.RefreshTokenTTL = time.Hour
+			tokens := auth.NewTokenService(cfg)
+			sessions := auth.NewSessionService(db)
+			login := auth.NewLoginHandler(auth.NewLoginService(auth.NewLoginRepository(db), tokens, sessions, cfg.Security), false)
+			refresh := auth.NewRefreshHandler(auth.NewRefreshService(sessions, tokens, cfg.Security), false)
+			me := userapi.NewMeHandler(userapi.NewMeService(userapi.NewRepository(db)))
+			h.Endpoints = []NodeEndpoint{{ID: node, Host: "localhost", PublicIPv4: "192.0.2.1", HTTPPort: 8080, HTTPSPort: 8443, SOCKSPort: 1080}}
+			endpoints := http.NewServeMux()
+			endpoints.HandleFunc("GET /api/v1/me/{$}", me.Get)
+			endpoints.HandleFunc("GET /api/v1/me/network/mode", dashboard.GetMode)
+			endpoints.HandleFunc("PUT /api/v1/me/network/mode", dashboard.SetMode)
+			endpoints.HandleFunc("GET /api/v1/me/network/entitlement", dashboard.Current)
+			endpoints.HandleFunc("POST /api/v1/me/network/entitlement", dashboard.Activate)
+			endpoints.HandleFunc("DELETE /api/v1/me/network/entitlement", dashboard.Deactivate)
+			endpoints.HandleFunc("GET /api/v1/me/proxy/nodes", h.Nodes)
+			router := http.NewServeMux()
+			router.HandleFunc("POST /api/v1/auth/login", login.Login)
+			router.HandleFunc("POST /api/v1/auth/refresh", refresh.Refresh)
+			router.Handle("/", auth.NewAuthMiddleware(tokens, sessions).Middleware(endpoints))
+			// The test listener supplies the simulated public peer. Login, session middleware and grants are real.
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.RemoteAddr = net.JoinHostPort(ip.String(), "54321")
+				router.ServeHTTP(w, r)
+			}))
+			defer front.Close()
+			run, stop := context.WithCancel(ctx)
+			defer stop()
+			go func() { _ = c.RunCommands(run) }()
+			listener := newProxy(false)
+			defer listener.Close()
+			socks := edge.Socks{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, HandshakeTimeout: 5 * time.Second, Dial: func(context.Context, string) (net.Conn, error) { return net.Dial("tcp", up.Addr().String()) }}
+			sl, e := net.Listen("tcp", "127.0.0.1:0")
+			check(e)
+			defer sl.Close()
+			go func() {
+				for {
+					sc, err := sl.Accept()
+					if err != nil {
+						return
+					}
+					go socks.Handle(run, testPeer{sc, &net.TCPAddr{IP: ip, Port: 12345}})
+				}
+			}()
+			cmd := osexec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "connection.spec.ts", "--project=chromium", "-g", "dashboard live session proxy lifecycle")
+			cmd.Dir = os.Getenv("PROXY_LAB_ROOT") + "/web"
+			cmd.Env = append(os.Environ(), "WRAPLINK_TEST_LOGIN="+user.String()+"@example.invalid", "WRAPLINK_TEST_SECRET="+loginSecret, fmt.Sprintf("WRAPLINK_LAB_SOCKS=%d", sl.Addr().(*net.TCPAddr).Port), "WRAPLINK_LAB_NODE="+node, "WRAPLINK_LAB_API="+front.URL, fmt.Sprintf("WRAPLINK_LAB_PORT=%d", listener.Listener.Addr().(*net.TCPAddr).Port))
+			cmd.Stderr, cmd.Stdout = os.Stderr, os.Stdout
+			check(cmd.Run())
+			var sent, received int
+			check(db.QueryRow(ctx, "SELECT COALESCE(sum(upload_bytes),0),COALESCE(sum(download_bytes),0) FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NOT NULL", sub).Scan(&sent, &received))
+			if sent != 16 || received != 16 {
+				t.Fatalf("expected 16 bytes each way, got %d/%d", sent, received)
+			}
+			t.Logf("dashboard peer=%s HTTP and SOCKS5 upload=%d download=%d", ip, sent, received)
+			stop()
+			listener.Close()
+			sl.Close()
+			front.Close()
+			api.Close()
+			continue
+		}
+		deny(ip, a, "")
+		deny(ip, a, "Proxy-Authorization: Basic dTpw\r\n")
+		connect()
+		deny(net.ParseIP("192.0.2.55"), a, "")
+		deny(ip, a, "Proxy-Authorization: Basic dTpw\r\n")
+		other := a
+		other.NodeID = "proxy-other"
+		h.NodeTokens[other.NodeID] = token
+		check(store.RegisterNode(ctx, other.NodeID, "test", 100, 8080))
+		deny(ip, other, "")
+		exec("UPDATE network_entitlements SET last_activity_at=now()-interval '3 days' WHERE user_id=$1", user)
+		deny(ip, a, "")
+		exec("UPDATE network_entitlements SET last_activity_at=now() WHERE user_id=$1", user)
+		if !unlimited {
+			exec("UPDATE user_subscriptions SET used_bytes=data_limit_bytes WHERE id=$1", sub)
+			deny(ip, a, "")
+			exec("UPDATE user_subscriptions SET used_bytes=0,status='active' WHERE id=$1", sub)
+		}
+		exec("UPDATE user_subscriptions SET starts_at=now()-interval '1 day',expires_at=now()-interval '1 second' WHERE id=$1", sub)
+		deny(ip, a, "")
+		exec("UPDATE user_subscriptions SET expires_at=now()+interval '1 day',status='active' WHERE id=$1", sub)
+		connect()
+		if os.Getenv("TEST_PROXY_CORES") == "1" {
+			check(runCores(t, a, &c, ip, up.Addr()))
+			// Four transports × two cores × two profile sources × 16 bytes per exchange.
+			const perMethod = 4 * 2 * 2 * 16
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				var used, online, open int
+				check(db.QueryRow(ctx, `SELECT used_bytes,
+
+					(SELECT count(*) FROM network_sessions WHERE subscription_id=$1 AND state='online'),
+					(SELECT count(*) FROM proxy_usage_reservations WHERE subscription_id=$1 AND settled_at IS NULL)
+					FROM user_subscriptions WHERE id=$1`, sub).Scan(&used, &online, &open))
+				if used == perMethod && online+open == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("used=%d online=%d open=%d", used, online, open)
+				}
+			}
+			continue
 		}
 		for _, n := range []int{1, 5, 10, 15, 20, 50, 100} {
 			proxy := newProxy(false)
@@ -441,22 +575,77 @@ func TestConnectLifecycle(t *testing.T) {
 		if used != total || ledger != total || open != 0 || unused != 20 {
 			t.Fatal("post-replay mismatch")
 		}
+		socks := edge.Socks{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, HandshakeTimeout: 3 * time.Second, Dial: func(context.Context, string) (net.Conn, error) { return net.Dial("tcp", up.Addr().String()) }}
+		sl, e := net.Listen("tcp", "127.0.0.1:0")
+		check(e)
+		defer sl.Close()
+		go func() {
+			sc, e := sl.Accept()
+			if e == nil {
+				socks.Handle(ctx, testPeer{sc, &net.TCPAddr{IP: ip, Port: 5432}})
+			}
+		}()
+		sc, e := net.Dial("tcp", sl.Addr().String())
+		check(e)
+		defer sc.Close()
+		sc.SetDeadline(time.Now().Add(6 * time.Second))
+		_, e = sc.Write([]byte{5, 2, 2, 0})
+		check(e)
+		buf := make([]byte, 10)
+		_, e = io.ReadFull(sc, buf[:2])
+		check(e)
+		if buf[0] != 5 || buf[1] != 0 {
+			t.Fatal("SOCKS method")
+		}
+		_, e = sc.Write([]byte{5, 1, 0, 1, 192, 0, 2, 1, 1, 187})
+		check(e)
+		_, e = io.ReadFull(sc, buf)
+		check(e)
+		if buf[1] != 0 {
+			t.Fatal("SOCKS connect")
+		}
+		echo(sc, 128)
+		sc.Close()
+		conn = dial()
+		echo(conn, 64)
+		check(repo.Deactivate(ctx, user))
+		deny(ip, a, "")
+		conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+		if _, e = conn.Read(buf); e != io.EOF {
+			t.Fatalf("revocation: %v", e)
+		}
+		conn.Close()
+		wait(func() bool {
+			check(db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", sub).Scan(&used))
+			return used == total
+		})
+		connect()
+		conn = dial()
+		api.Close()
+		deny(ip, a, "")
+		conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+		if _, e = conn.Read(buf); e != io.EOF {
+			t.Fatalf("backend outage: %v", e)
+		}
+		conn.Close()
+		t.Logf("peer %s passed Connect, SOCKS, revocation, reconnect and outage, settled=%d", ip, total)
+
 	}
 }
 
 // Exercise the actual edge handlers, ticket API and accounting against a loopback echo origin.
-func runCores(t *testing.T, a edge.Backend, c *edge.Client, cred Credential, ip net.IP, target net.Addr) error {
+func runCores(t *testing.T, a edge.Backend, c *edge.Client, ip net.IP, target net.Addr) error {
 	ctx := t.Context()
 	dial := func(ctx context.Context, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", target.String())
 	}
 	peer := &net.TCPAddr{IP: ip, Port: 12345}
-	handler := edge.Server{AuthorizeIP: a.ValidateIP, Authorize: a.Validate, Renew: a.Renew, Accounting: c, Context: ctx, HandshakeTimeout: 5 * time.Second, Dial: dial}
+	handler := edge.Server{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: c, Context: ctx, HandshakeTimeout: 5 * time.Second, Dial: dial}
 	secure := httptest.NewUnstartedServer(handler)
 	secure.Listener = testListener{secure.Listener, peer}
 	dir := t.TempDir()
 	cert, key := dir+"/ca.pem", dir+"/key.pem"
-	if err := exec.CommandContext(ctx, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-keyout", key, "-out", cert).Run(); err != nil {
+	if err := osexec.CommandContext(ctx, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-keyout", key, "-out", cert).Run(); err != nil {
 		return err
 	}
 	pair, err := tls.LoadX509KeyPair(cert, key)
@@ -466,13 +655,13 @@ func runCores(t *testing.T, a edge.Backend, c *edge.Client, cred Credential, ip 
 	secure.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
 	secure.StartTLS()
 	defer secure.Close()
-	handler.Plaintext, handler.AllowPlaintextCredentials = true, true
+	handler.Plaintext = true
 	plain := httptest.NewUnstartedServer(handler)
 	plain.Listener = testListener{plain.Listener, peer}
 	plain.Start()
 	defer plain.Close()
 	ports := map[string]int{"http": plain.Listener.Addr().(*net.TCPAddr).Port, "https": secure.Listener.Addr().(*net.TCPAddr).Port}
-	socks := edge.Socks{AuthorizeIP: a.ValidateIP, Authorize: a.Validate, Renew: a.Renew, Accounting: c, HandshakeTimeout: 5 * time.Second, Dial: dial}
+	socks := edge.Socks{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: c, HandshakeTimeout: 5 * time.Second, Dial: dial}
 	for _, mode := range []string{"plain", "tls"} {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -494,11 +683,11 @@ func runCores(t *testing.T, a edge.Backend, c *edge.Client, cred Credential, ip 
 			}
 		}()
 	}
-	input, err := json.Marshal(map[string]any{"ports": ports, "credential": cred})
+	input, err := json.Marshal(map[string]any{"ports": ports})
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "python3", "platform/scripts/proxy-lifecycle/cores.py")
+	cmd := osexec.CommandContext(ctx, "python3", "platform/scripts/proxy-lifecycle/cores.py")
 	cmd.Dir = os.Getenv("PROXY_LAB_ROOT")
 	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+cert)
 	cmd.Stdin = bytes.NewReader(input)

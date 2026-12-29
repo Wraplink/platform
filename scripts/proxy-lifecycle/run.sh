@@ -46,4 +46,4 @@ if [[ ${TEST_CLOCK_MATRIX:-0} == 1 ]]; then
   done
   exit "$result"
 fi
-go test -count=1 -v -timeout 3m ./backend/internal/proxycredentials -run '^TestConnectLifecycle$'
+go test -count=1 -v -timeout 6m ./backend/internal/proxycredentials -run '^TestConnectLifecycle$'

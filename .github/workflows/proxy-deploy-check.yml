@@ -80,10 +80,7 @@ jobs:
             $proxy.environment.EDGE_PROXY_TLS_BUNDLE_FILE == "/run/proxy-tls/tls.pem"
             and ($proxy.ports | map(.target) | sort) == [1080, 8080, 8443]'
           test "$(docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -r '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_ENABLED')" = true
-          for setting in false true; do
-            EDGE_PROXY_HTTP_CREDENTIALS_ENABLED=$setting docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json |
-              jq -e --arg value "$setting" '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_CREDENTIALS_ENABLED == $value'
-          done
+          docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -e '.services["edge-proxy"].environment.EDGE_PROXY_IP_AUTH_ENABLED == "true"'
       - name: Validate the SNI accounting override
         env:
           DNS_CONTROL_API_URL: https://dns.example.invalid
@@ -109,13 +106,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: 4502742a08b2b4d839ecaeb8cf4af50220bcbf3d
+          ref: b027377724cbcebc080aa07c2b40c3a1d81efb06
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: 972cd568d680a26d5a7d79c2399c5f3810cc6ade
+          ref: 69c7bc1ac016a0cb096a99d6ab53aa0534f30eba
           path: edge-proxy
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -146,7 +143,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: c74f7a8a315a4494cb7e8f42746080f5f690c5ac
+          ref: b027377724cbcebc080aa07c2b40c3a1d81efb06
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -164,7 +161,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: fe69dfdb9ea4ea5b074af116750bf46c7cd59a0a
+          ref: 69c7bc1ac016a0cb096a99d6ab53aa0534f30eba
           fetch-depth: 0
           path: edge-proxy
           persist-credentials: false
