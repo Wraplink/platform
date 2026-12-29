@@ -104,8 +104,8 @@ For externally managed certificates, call the approved checkout's `scripts/setup
 ## Upgrade and rollback
 
 1. Record the current image digest, backend revision, Compose project name, node ID, and accounting volume. Back up the backend database before applying migrations.
-2. Install a compatible backend, apply migrations, then update the edge image. Keep the node ID and accounting volume attached.
-3. For edge rollback, restore the previous image and configuration, then recreate the service with `bash scripts/deploy.sh proxy --image` using the same project name. Retain the compatible backend until every newer edge has stopped.
+2. Fence every proxy listener and drain active tunnels. Apply migrations, install a compatible backend, then update the edge image. Keep the node ID and accounting volume attached.
+3. For edge rollback, restore a compatible session-only image and configuration, then recreate the service with `bash scripts/deploy.sh proxy --image` using the same project name. Retain the compatible backend until every newer edge has stopped.
 4. Before backend schema rollback, stop dependent edges and reconcile outstanding settlements. Keep the accounting volume and database backup. Verify the previous schema and image together in staging.
 
 ## Full Route staging and upgrade order
@@ -123,7 +123,7 @@ Keep the journal and any surviving counters. After fencing the affected sender a
 
 ## Isolated release qualification
 
-The [shared quota lab](../scripts/shared-quota-lab/) runs live Backend and PostgreSQL, two Edge Proxy processes, and separate SNI and Full Route forwarding nodes. It drives all five paths against one limited subscription. The origins measure SNI and Proxy bytes and a separate, later netfilter hook measures admitted Full Route L3 bytes. The lab checks legacy outbox drain and ingress fencing before switching Backend to strict mode. It then verifies SNI and Full Route recovery after process kills, preserves an activated hold after injected counter loss, and rolls one Proxy node back to a recorded revision against the same schema and spool.
+The [shared quota lab](../scripts/shared-quota-lab/) runs live Backend and PostgreSQL, two Edge Proxy processes, and separate SNI and Full Route forwarding nodes. It drives all five paths against one limited subscription. The origins measure SNI and Proxy bytes and a separate, later netfilter hook measures admitted Full Route L3 bytes. The lab checks legacy outbox drain and ingress fencing before switching Backend to strict mode. It then verifies SNI and Full Route recovery after process kills, preserves an activated hold after injected counter loss, and verifies that the unselected Proxy node denies the same source address.
 
 Use a disposable Linux host with Docker networking and the required network namespace capabilities. Keep sibling checkouts of Backend, DNS Control, Edge Agent, Edge Proxy and Platform. Provision a dedicated local PostgreSQL database named `wraplink_combined_lab` in a test container and apply all migrations from the Backend checkout. The runner takes its loopback DSN from `WRAPLINK_LAB_DATABASE_URL` and the container name from `WRAPLINK_LAB_DB_CONTAINER`. It leaves the lab database and captures available for inspection, including the deliberate unresolved hold.
 
@@ -137,7 +137,7 @@ python3 scripts/shared-quota-lab/run.py
 docker network rm wraplink-combined-lab
 ```
 
-To exercise the Compose deployment and image rollback, set `WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE` and `WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE` to two locally available Edge Proxy images. The runner uses the Platform Compose service with loopback listeners and one accounting volume across both revisions.
+To exercise the Compose deployment, set `WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE` and `WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE` to two locally available Edge Proxy images. The legacy image is a build input only. The runner verifies node isolation without reopening a credential-capable listener.
 
 The lab's fixed address range is confined to the internal Docker network. Keep the production ingress fence and drain verification as deployment steps for the actual legacy fleet.
 
@@ -173,7 +173,7 @@ git -C services/web switch --detach "${WEB_RELEASE:?Set the approved Web release
 "${central[@]}" up -d --no-deps --build web
 ```
 
-For central rollback, first disable HTTP ingress on every Proxy node, restore compatible edge binaries, and verify pending spools and reconciliation with the new Backend. Keeping the additive schema and Backend in place is sufficient for an edge-only rollback. Keep the schema in place for an application rollback unless the target Backend requires a downgrade. The example below is only for a database at clean version 129 whose target Backend supports version 128. Export the CIDR list first. Migration 129’s down migration deletes the restrictions table. Review the exact starting and target versions before any other schema rollback.
+For central rollback, first disable all proxy ingress on every Proxy node, restore compatible edge binaries, and verify pending spools and reconciliation with the new Backend. Keeping the additive schema and Backend in place is sufficient for an edge-only rollback. Keep the schema in place for an application rollback unless the target Backend requires a downgrade. The example below is only for a database at clean version 129 whose target Backend supports version 128. Export the CIDR list first. Migration 129’s down migration deletes the restrictions table. Review the exact starting and target versions before any other schema rollback.
 
 ```sh
 set +x
