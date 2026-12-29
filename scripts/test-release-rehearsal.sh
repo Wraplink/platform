@@ -38,17 +38,9 @@ docker buildx build --load --provenance=false --metadata-file "$lab/api.json" -q
 docker buildx build --load --provenance=false --metadata-file "$lab/web.json" -q --build-arg NEXT_PUBLIC_API_BASE_URL= -t "$net-web" services/web
 for name in api web; do
   id=$(docker image inspect -f '{{.Id}}' "$net-$name")
-  digest=$(jq -er '."containerimage.digest"' "$lab/$name.json")
-  # The Docker exporter can return the config ID as containerimage.digest.
-  # Independently verify the bytes of the config actually loaded for this tag.
   docker image save -o "$lab/image.tar" "$net-$name"
-  config=$(tar -xOf "$lab/image.tar" manifest.json | jq -er 'if length==1 then .[0].Config else error("unexpected image count") end')
-  actual=sha256:$(tar -xOf "$lab/image.tar" "$config" | sha256sum | cut -d' ' -f1)
-  [[ "$id" == "$actual" && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Invalid image identity: $name" >&2; exit 1; }
-  reported=$(jq -r '."containerimage.config.digest" // empty' "$lab/$name.json")
-  [[ -z "$reported" || "$reported" == "$id" ]] || { echo "Config mismatch: $name" >&2; exit 1; }
-  archive=$(sha256sum "$lab/image.tar" | cut -d' ' -f1)
-  printf '%s local_id=%s exporter=%s archive_sha256=%s registry_manifest=unpublished\n' "$name" "$id" "$digest" "$archive" | tee -a "$evidence"
+  echo "Verifying $name" | tee -a "$evidence"
+  python3 scripts/verify-release-image.py "$lab/image.tar" "$lab/$name.json" "$id" | tee -a "$evidence"
   rm -f "$lab/image.tar"
 done
 docker pull -q postgres:17-alpine
