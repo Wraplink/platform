@@ -13,6 +13,8 @@ services:
     environment:
       WRAPLINK_CONTENT_DIR: /var/lib/content-protection
       EDGE_PROXY_SOCKS_LISTEN: 0.0.0.0:1080
+      # All listeners require an acknowledged, IP-bound session.
+      EDGE_PROXY_IP_AUTH_ENABLED: "true"
       EDGE_PROXY_HTTP_ENABLED: "false"
       EDGE_PROXY_SOCKS5_ENABLED: "false"
       EDGE_PROXY_SOCKS5_UDP_ENABLED: "false"

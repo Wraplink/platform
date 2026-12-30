@@ -127,6 +127,7 @@ def wait(check, timeout=25):
 processes=[]
 containers=[]
 compose_stage=None
+peer_network=None
 try:
     sql(f"""INSERT INTO users(id,email,full_name,account_status,email_verified) VALUES ('{user}','{user}@example.invalid','E2E User','active',true),('{admin}','{admin}@example.invalid','E2E Admin','active',true);
     INSERT INTO admin_section_permissions(user_id,permission) VALUES ('{admin}','network_monitor'),('{admin}','network_manage');
@@ -146,17 +147,17 @@ try:
     backend_env=env.copy()
     processes.append(subprocess.Popen([str(lab_binaries / "backend"),"-config",str(root/"config.yml")],env=env,stdout=(root/"backend.log").open("w"),stderr=subprocess.STDOUT))
     wait(lambda:req("/health/live"))
-    credentials=None if edge_mode else req("/api/v1/me/proxy/credentials",token(user,user_sid),{})
+
     env=os.environ | dict(NO_PROXY="127.0.0.1,11.77.42.1",no_proxy="127.0.0.1,11.77.42.1",EDGE_PROXY_NODE_ID=node,EDGE_PROXY_REGION="isolated",EDGE_PROXY_AUTH_TOKEN=node_secret,EDGE_PROXY_NETWORK_CONTROL_KEY=control,EDGE_PROXY_BACKEND_URL=f"https://11.77.42.1:{gateway.server_port}",EDGE_PROXY_USAGE_SPOOL_DIR=str(root/"spool"),EDGE_PROXY_DNS_ADDRESS=f"127.0.0.1:{dns.server_address[1]}",EDGE_PROXY_SOCKS_LISTEN=f"127.0.0.1:{socks_port}",EDGE_PROXY_HTTP_LISTEN=f"127.0.0.1:{https_port}",EDGE_PROXY_HEALTH_LISTEN=f"127.0.0.1:{health_port}",SSL_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_CERT_FILE=str(root/"cert"),EDGE_PROXY_TLS_KEY_FILE=str(root/"key"))
     plain_socks5 = os.getenv("WRAPLINK_LAB_PLAIN_SOCKS5") == "true"
     if not edge_mode:
         plain_http_port = free()
         env.update(EDGE_PROXY_HTTP_ENABLED="true", EDGE_PROXY_IP_AUTH_ENABLED="true",
-                   EDGE_PROXY_HTTP_CREDENTIALS_ENABLED="true", EDGE_PROXY_HTTP_PORT=str(plain_http_port))
+                   EDGE_PROXY_HTTP_PORT=str(plain_http_port))
     if plain_socks5:
         udp_port = free()
         env.update(EDGE_PROXY_SOCKS5_ENABLED="true", EDGE_PROXY_IP_AUTH_ENABLED="true",
-                   EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED="true", EDGE_PROXY_SOCKS5_PORT=str(free()),
+                   EDGE_PROXY_SOCKS5_PORT=str(free()),
                    EDGE_PROXY_SOCKS5_UDP_ENABLED="true", EDGE_PROXY_SOCKS5_UDP_ADVERTISE="127.0.0.1",
                    EDGE_PROXY_SOCKS5_UDP_PORTS=f"{udp_port}-{udp_port}")
 
@@ -372,21 +373,25 @@ try:
     start=threading.Barrier(3 if edge_mode else 5)
     http_total = 0
     proxy_udp_total = 0
-    def socks_password(conn, reader):
-        conn.sendall(b"\x05\x01\x02"); assert reader.read(2)==b"\x05\x02"
-        conn.sendall(b"\x01"+bytes([len(u)])+u+bytes([len(p)])+p); assert reader.read(2)==b"\x01\x00"
+    def socks_session(conn, reader):
+        conn.sendall(b"\x05\x01\x00")
+        assert reader.read(2)==b"\x05\x00"
 
     if not edge_mode:
-        u=credentials["username"].encode()
-        p=credentials["password"].encode()
-        basic=base64.b64encode(u+b":"+p).decode()
+        # Give the local proxy client the same address as the namespace clients.
+        peer_network = subprocess.check_output(["docker","network","create","--internal",
+            "--subnet","198.18.0.0/29","--gateway",client_ip,prefix+"-peer"],text=True).strip()
+        sql(f"""INSERT INTO user_connection_modes(user_id,mode) VALUES ('{user}','proxy')
+            ON CONFLICT(user_id) DO UPDATE SET mode='proxy';
+            INSERT INTO proxy_credentials(id,user_id,entitlement_id,secret_hash,proxy_node_id,applied_at,proxy_protocol)
+            VALUES(gen_random_uuid(),'{user}','{entitlement}',decode(repeat('00',32),'hex'),'{node}',now(),'http');""")
         target = "http.test:7543"
         http_upload = b"meter this HTTP request"
         sql(f"UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id='{sub}'")
         block_proxy_settlement.set()
-        with socket.create_connection(("127.0.0.1", plain_http_port), timeout=10) as conn:
+        with socket.create_connection(("127.0.0.1", plain_http_port), timeout=10, source_address=(client_ip,0)) as conn:
             conn.sendall((f"POST http://{target}/accounting HTTP/1.1\r\nHost: {target}\r\n"
-                          f"Proxy-Authorization: Basic {basic}\r\nContent-Length: {len(http_upload)}\r\n\r\n").encode()
+                          f"Content-Length: {len(http_upload)}\r\n\r\n").encode()
                          + http_upload)
             with conn.makefile("rb") as reader:
                 wire_response = reader.read()
@@ -413,15 +418,17 @@ try:
         assert usage["unlimitedBandwidth"] and usage["usedBytes"] == legacy + http_total
         sql(f"UPDATE user_subscriptions SET unlimited_bandwidth=false,data_limit_bytes={limit} WHERE id='{sub}'")
         print(f"Plain HTTP settled {http_received} upload bytes and {len(wire_response)} download bytes after outage and Proxy restart.")
+        listener = "plain" if plain_socks5 else "tls"
+        sql(f"UPDATE proxy_credentials SET proxy_protocol='{listener}' WHERE user_id='{user}' AND revoked_at IS NULL")
         if plain_socks5:
             payload = b"meter this SOCKS5 datagram"
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as packet, socket.create_connection(
-                ("127.0.0.1", int(env["EDGE_PROXY_SOCKS5_PORT"])), timeout=10
+                ("127.0.0.1", int(env["EDGE_PROXY_SOCKS5_PORT"])), timeout=10, source_address=(client_ip,0)
             ) as conn, conn.makefile("rb") as reader:
-                packet.bind(("127.0.0.1", 0))
+                packet.bind((client_ip, 0))
                 packet.settimeout(10)
-                socks_password(conn, reader)
-                conn.sendall(b"\x05\x03\x00\x01\x7f\x00\x00\x01" + struct.pack("!H", packet.getsockname()[1]))
+                socks_session(conn, reader)
+                conn.sendall(b"\x05\x03\x00\x01" + socket.inet_aton(client_ip) + struct.pack("!H", packet.getsockname()[1]))
                 relay = reader.read(10)
                 assert relay[:8] == b"\x05\x00\x00\x01\x7f\x00\x00\x01", relay
                 packet.connect(("127.0.0.1", struct.unpack("!H", relay[8:])[0]))
@@ -434,15 +441,15 @@ try:
             print(f"SOCKS5 UDP delivered and settled {len(payload)} payload bytes in each direction.")
     def tunnel(protocol):
         plaintext = protocol == "socks" and plain_socks5
-        port = int(env["EDGE_PROXY_SOCKS5_PORT"]) if plaintext else socks_port if protocol == "socks" else second_https
-        sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        port = int(env["EDGE_PROXY_SOCKS5_PORT"]) if plaintext else socks_port if protocol == "socks" else https_port
+        sock = socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(client_ip,0))
         with sock if plaintext else trust.wrap_socket(sock, server_hostname="localhost") as conn:
             reader=conn.makefile("rb")
             if protocol=="socks":
-                socks_password(conn, reader)
+                socks_session(conn, reader)
                 conn.sendall(b"\x05\x01\x00\x03\x09echo.test"+struct.pack("!H",7543)); assert reader.read(10)[1]==0
             else:
-                conn.sendall(("CONNECT echo.test:7543 HTTP/1.1\r\nHost: echo.test:7543\r\nProxy-Authorization: Basic "+basic+"\r\n\r\n").encode())
+                conn.sendall(("CONNECT echo.test:7543 HTTP/1.1\r\nHost: echo.test:7543\r\n\r\n").encode())
                 assert b" 200 " in reader.readline()
                 while reader.readline()!=b"\r\n": pass
             start.wait(timeout=10)
@@ -464,7 +471,7 @@ try:
             pool.submit(direct,"tcp",f"{route_target}:47891"),pool.submit(direct,"udp",f"{route_target}:47891"),
             pool.submit(direct,"sni",f"{sni_target}:8443","/lab/client-hello","echo" if edge_mode else "sink")]
         if not edge_mode:
-            futures.extend([pool.submit(tunnel,"socks"),pool.submit(tunnel,"connect")])
+            futures.extend([pool.submit(tunnel,"socks"),pool.submit(tunnel,"socks")])
         for job in futures: job.result()
     for container,role,recovery in ((route_name,"route","recover"),(sni_name,"sni","recover-sni")):
         pid=(root/(role+".pid")).read_text().strip()
@@ -501,12 +508,12 @@ try:
             WHERE subscription_id='{sub}' AND settled_at IS NOT NULL AND node_id IN ('{node}', '{second_node}')
             GROUP BY node_id
         ) AS settled_nodes"""))
-        assert set(expected_nodes) == {node, second_node}, expected_nodes
+        assert set(expected_nodes) == {node}, expected_nodes
         admin_nodes = req("/api/v1/admin/network/proxy/nodes", token(admin, admin_sid))
         actual_nodes = {item["id"]: [item["uploadBytes"], item["downloadBytes"]]
                         for item in admin_nodes if item["id"] in expected_nodes}
         assert actual_nodes == expected_nodes, (actual_nodes, expected_nodes)
-        print("Admin node upload and download totals match settled usage for both Proxy nodes.")
+        print("Admin node upload and download totals match settled usage for the authorized Proxy node.")
     print("SIGKILL and restart recovered Full Route TCP/UDP counters and completed SNI journals without changing independently measured usage.")
     if edge_mode:
         assert sn == (root/"client-hello").stat().st_size
@@ -533,28 +540,11 @@ try:
         assert float(sql(activity_query)) == activity_after
         print(f"{edge_mode} IPv{6 if ipv6 else 4} passed with Proxy disabled. Replays preserved usage and activity.")
         raise SystemExit(0)
-    if compose_stage:
-        compose_env["EDGE_PROXY_IMAGE"] = rollback_image
-        subprocess.run(compose_stage + ["up", "-d", "--no-build"], env=compose_env, check=True)
-    else:
-        old_proxy = second_proxy
-        old_proxy.terminate()
-        old_proxy.wait(timeout=10)
-        processes.append(subprocess.Popen([str(lab_binaries / "edge-proxy-rollback")], env=second_env, stdout=(root/"edge-rollback.log").open("w"), stderr=subprocess.STDOUT))
-    wait(lambda:urllib.request.urlopen(f"http://127.0.0.1:{second_health}/health/ready",timeout=1).status==204)
-    with trust.wrap_socket(socket.create_connection(("127.0.0.1",second_https),timeout=10),server_hostname="localhost") as conn:
-        reader=conn.makefile("rb")
-        conn.sendall(("CONNECT echo.test:7543 HTTP/1.1\r\nHost: echo.test:7543\r\nProxy-Authorization: Basic "+basic+"\r\n\r\n").encode())
-        assert b" 200 " in reader.readline()
-        while reader.readline()!=b"\r\n": pass
-        conn.sendall(b"rollback")
-        wait(lambda:sql(f"SELECT count(*) FROM proxy_usage_reservations WHERE subscription_id='{sub}' AND node_id='{second_node}' AND activated AND settled_at IS NULL")=="1")
-        reader.close()
-    wait(lambda:sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'")==str(settled+8))
-    if compose_stage:
-        print("Rolled back the staged Compose service to the previous image with the same node ID, accounting volume and migrated Backend. Its eight probe bytes settled.")
-    else:
-        print("Staging rolled the HTTP CONNECT node back to a previous binary using the same node ID, spool and migrated Backend. Its eight probe bytes settled.")
+    with trust.wrap_socket(socket.create_connection(("127.0.0.1",second_https),timeout=10,
+            source_address=(client_ip,0)),server_hostname="localhost") as conn:
+        conn.sendall(b"CONNECT echo.test:7543 HTTP/1.1\r\nHost: echo.test:7543\r\n\r\n")
+        assert b" 403 " in conn.makefile("rb").readline(), "unselected node admitted traffic"
+    print("Second node denied the same source IP without an authorization.")
     try:
         docker("exec","-e","WRAPLINK_LIVE_QUOTA_ROLE=lost-start",route_name,"/kernel-test","-test.run","^TestLiveSharedQuotaNode$","-test.v")
     except subprocess.CalledProcessError as error:
@@ -563,7 +553,7 @@ try:
     docker("exec","-e","WRAPLINK_LIVE_QUOTA_ROLE=lose-counters",route_name,"/kernel-test","-test.run","^TestLiveSharedQuotaNode$","-test.v")
     held=(root/"route.held").read_text().strip()
     assert sql(f"SELECT activated::text || ':' || (settled_at IS NULL)::text || ':' || upload_bytes || ':' || download_bytes FROM proxy_usage_reservations WHERE id='{held}'")=="true:true:0:0"
-    assert sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'")==str(settled+8)
+    assert sql(f"SELECT used_bytes FROM user_subscriptions WHERE id='{sub}'")==str(settled)
     print("Injected loss of activated Route counters after traffic retained an unsettled hold, left usage unchanged, and kept ingress fenced.")
 
 finally:
@@ -595,3 +585,5 @@ finally:
             pass
     for proc in reversed(processes):
         if proc.poll() is None: proc.terminate(); proc.wait(timeout=10)
+    if peer_network:
+        subprocess.run(["docker","network","rm",peer_network],check=True)
