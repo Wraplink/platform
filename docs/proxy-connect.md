@@ -86,7 +86,7 @@ A transient failed attempt increments backend_usage_settle_failures. Exhausting 
 
 ## Deployment after explicit approval only
 
-These commands assume Platform Compose, approved source revisions and clean service checkouts. Drain active traffic first. Record previous revisions and image IDs. Preserve the existing environment, TLS files and accounting volume. No schema change is needed on migration 129. On the backend host from the Platform root:
+These commands assume Platform Compose, approved source revisions and clean service checkouts. Drain active traffic first. Record previous revisions and image IDs. Preserve the existing environment, TLS files and accounting volume. Complete the [session-only cutover](edge-proxy.md#session-only-cutover) through migration 150 before this procedure. These commands are only for a subsequent compatible patch. On the backend host from the Platform root:
 
 ```bash
 set -eu
@@ -118,16 +118,4 @@ bash scripts/deploy.sh proxy --http
 
 Repeat the real PS5 burst, verify payload, reports, measured bytes, empty reservations and owner/admin disconnect. Stop on unexpected 502/503, incorrect charges, replay backlog or failed readiness. Hold Europe until Canadian acceptance and separate approval.
 
-For rollback after draining, restore Canada first and then the backend if needed. Run each block in its original host shell with the recorded revisions. Never delete volumes.
-
-```bash
-git -C "$src" switch --detach "${old_edge:?}"
-bash scripts/deploy.sh proxy --http
-"${ca[@]}" exec -T edge-proxy /edge-proxy healthcheck ready
-```
-
-```bash
-git -C services/backend switch --detach "${old_backend:?}"
-"${prod[@]}" up -d --no-deps --build --wait backend
-curl -fsS http://127.0.0.1:7080/health/live
-```
+For rollback, fence every proxy port before draining. Use only known session-only releases compatible with schema 150. Never blindly restore the recorded revisions. Follow the [rollback procedure](edge-proxy.md#upgrade-and-rollback), keeping the service stopped if a compatible image is unavailable.
