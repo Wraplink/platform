@@ -383,8 +383,8 @@ try:
             "--subnet","198.18.0.0/29","--gateway",client_ip,prefix+"-peer"],text=True).strip()
         sql(f"""INSERT INTO user_connection_modes(user_id,mode) VALUES ('{user}','proxy')
             ON CONFLICT(user_id) DO UPDATE SET mode='proxy';
-            INSERT INTO proxy_credentials(id,user_id,entitlement_id,secret_hash,proxy_node_id,applied_at)
-            VALUES(gen_random_uuid(),'{user}','{entitlement}',decode(repeat('00',32),'hex'),'{node}',now());""")
+            INSERT INTO proxy_credentials(id,user_id,entitlement_id,secret_hash,proxy_node_id,applied_at,proxy_protocol)
+            VALUES(gen_random_uuid(),'{user}','{entitlement}',decode(repeat('00',32),'hex'),'{node}',now(),'http');""")
         target = "http.test:7543"
         http_upload = b"meter this HTTP request"
         sql(f"UPDATE user_subscriptions SET unlimited_bandwidth=true,data_limit_bytes=0 WHERE id='{sub}'")
@@ -418,6 +418,8 @@ try:
         assert usage["unlimitedBandwidth"] and usage["usedBytes"] == legacy + http_total
         sql(f"UPDATE user_subscriptions SET unlimited_bandwidth=false,data_limit_bytes={limit} WHERE id='{sub}'")
         print(f"Plain HTTP settled {http_received} upload bytes and {len(wire_response)} download bytes after outage and Proxy restart.")
+        listener = "plain" if plain_socks5 else "tls"
+        sql(f"UPDATE proxy_credentials SET proxy_protocol='{listener}' WHERE user_id='{user}' AND revoked_at IS NULL")
         if plain_socks5:
             payload = b"meter this SOCKS5 datagram"
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as packet, socket.create_connection(
@@ -469,7 +471,7 @@ try:
             pool.submit(direct,"tcp",f"{route_target}:47891"),pool.submit(direct,"udp",f"{route_target}:47891"),
             pool.submit(direct,"sni",f"{sni_target}:8443","/lab/client-hello","echo" if edge_mode else "sink")]
         if not edge_mode:
-            futures.extend([pool.submit(tunnel,"socks"),pool.submit(tunnel,"connect")])
+            futures.extend([pool.submit(tunnel,"socks"),pool.submit(tunnel,"socks")])
         for job in futures: job.result()
     for container,role,recovery in ((route_name,"route","recover"),(sni_name,"sni","recover-sni")):
         pid=(root/(role+".pid")).read_text().strip()

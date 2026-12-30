@@ -97,7 +97,7 @@ func query(ip, name string, t uint16, code int, target string) {
 	}
 }
 func connect(name string, allowed bool) net.Conn {
-	c, e := net.DialTimeout("tcp", "127.0.0.1:8082", time.Second)
+	c, e := (&net.Dialer{Timeout: time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.30.0.1")}}).Dial("tcp", "127.0.0.1:8082")
 	must(e)
 	c.SetDeadline(time.Now().Add(8 * time.Second))
 	fmt.Fprintf(c, "CONNECT %s:9443 HTTP/1.1\r\nHost: %s:9443\r\n\r\n", name, name)

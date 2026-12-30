@@ -96,7 +96,7 @@ func TestConnectLifecycle(t *testing.T) {
 		token := strings.Repeat("x", 32)
 		user, plan, sub := uuid.New(), uuid.New(), uuid.New()
 		exec := func(sql string, args ...any) { _, e := db.Exec(ctx, sql, args...); check(e) }
-		check(store.RegisterNode(ctx, node, "test", 200, 8080))
+		check(store.RegisterNode(ctx, node, "test", 200, 8080, 1081))
 		defer db.Exec(context.Background(), "delete from network_agent_health where id=$1", node)
 		defer db.Exec(context.Background(), "delete from plans where id=$1", plan)
 		defer db.Exec(context.Background(), "delete from users where id=$1", user)
@@ -182,7 +182,7 @@ func TestConnectLifecycle(t *testing.T) {
 		certFile := t.TempDir() + "/lab.pem"
 		check(os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}), 0600))
 		t.Setenv("SSL_CERT_FILE", certFile)
-		a := edge.Backend{URL: api.URL + base + "authenticate", NodeID: node, Token: token}
+		a := edge.Backend{URL: api.URL + base + "authenticate", NodeID: node, Token: token}.ForListener("http")
 		c := edge.Client{BaseURL: api.URL, NodeID: node, Token: token, Registry: &edge.Registry{}, Spool: &edge.Spool{Dir: t.TempDir()}}
 		up, err := net.Listen("tcp", "127.0.0.1:0")
 		check(err)
@@ -239,7 +239,7 @@ func TestConnectLifecycle(t *testing.T) {
 		trusted, err := security.NewTrustedProxy(nil)
 		check(err)
 		dashboard := networkentitlement.NewHandler(networkentitlement.NewService(repo), trusted, "")
-		connect := func() {
+		connect := func(protocol string) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -249,12 +249,12 @@ func TestConnectLifecycle(t *testing.T) {
 						return
 					}
 					var active bool
-					if db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM active_proxy_ip_authorizations WHERE user_id=$1)", user).Scan(&active) == nil && active {
+					if db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM active_proxy_ip_authorizations a JOIN proxy_credentials c ON a.id=c.id WHERE a.user_id=$1 AND c.proxy_protocol=$2)", user, protocol).Scan(&active) == nil && active {
 						return
 					}
 				}
 			}()
-			req := httptest.NewRequest("POST", "/?proxyNode="+node, nil)
+			req := httptest.NewRequest("POST", "/?proxyNode="+node+"&proxyProtocol="+protocol, nil)
 			req.RemoteAddr = net.JoinHostPort(ip.String(), "54321")
 			w := httptest.NewRecorder()
 			dashboard.Activate(w, req.WithContext(requestcontext.WithUserID(ctx, user)))
@@ -278,6 +278,24 @@ func TestConnectLifecycle(t *testing.T) {
 			if resp.StatusCode != 403 {
 				t.Fatalf("wanted 403, got %d", resp.StatusCode)
 			}
+		}
+		if os.Getenv("TEST_CURL") == "1" {
+			origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "wraplink-origin") }))
+			defer origin.Close()
+			ca := t.TempDir() + "/origin.pem"
+			check(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: origin.Certificate().Raw}), 0600))
+			for _, mode := range []string{"http", "plain", "https"} {
+				for _, phase := range []string{"before", "connected", "disconnected"} {
+					if phase == "connected" {
+						connect(mode)
+					}
+					if phase == "disconnected" {
+						check(repo.Deactivate(ctx, user))
+					}
+					check(runCores(t, a, &c, ip, origin.Listener.Addr(), mode, phase, ca))
+				}
+			}
+			continue
 		}
 		if os.Getenv("TEST_DASHBOARD") == "1" {
 			check(repo.SetMode(ctx, user, networkentitlement.ConnectionModeGaming))
@@ -319,7 +337,7 @@ func TestConnectLifecycle(t *testing.T) {
 			go func() { _ = c.RunCommands(run) }()
 			listener := newProxy(false)
 			defer listener.Close()
-			socks := edge.Socks{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, HandshakeTimeout: 5 * time.Second, Dial: func(context.Context, string) (net.Conn, error) { return net.Dial("tcp", up.Addr().String()) }}
+			socks := edge.Socks{AuthorizeIP: a.ForListener("plain").ValidateIP, Renew: a.Renew, Accounting: &c, HandshakeTimeout: 5 * time.Second, Dial: func(context.Context, string) (net.Conn, error) { return net.Dial("tcp", up.Addr().String()) }}
 			sl, e := net.Listen("tcp", "127.0.0.1:0")
 			check(e)
 			defer sl.Close()
@@ -352,7 +370,7 @@ func TestConnectLifecycle(t *testing.T) {
 		}
 		deny(ip, a, "")
 		deny(ip, a, "Proxy-Authorization: Basic dTpw\r\n")
-		connect()
+		connect("http")
 		deny(net.ParseIP("192.0.2.55"), a, "")
 		deny(ip, a, "Proxy-Authorization: Basic dTpw\r\n")
 		other := a
@@ -371,9 +389,12 @@ func TestConnectLifecycle(t *testing.T) {
 		exec("UPDATE user_subscriptions SET starts_at=now()-interval '1 day',expires_at=now()-interval '1 second' WHERE id=$1", sub)
 		deny(ip, a, "")
 		exec("UPDATE user_subscriptions SET expires_at=now()+interval '1 day',status='active' WHERE id=$1", sub)
-		connect()
+		connect("http")
 		if os.Getenv("TEST_PROXY_CORES") == "1" {
-			check(runCores(t, a, &c, ip, up.Addr()))
+			for _, mode := range []string{"http", "https", "plain", "tls"} {
+				connect(mode)
+				check(runCores(t, a.ForListener(mode), &c, ip, up.Addr(), mode, "", ""))
+			}
 			// Four transports × two cores × two profile sources × 16 bytes per exchange.
 			const perMethod = 4 * 2 * 2 * 16
 			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
@@ -475,7 +496,7 @@ func TestConnectLifecycle(t *testing.T) {
 			}
 		}
 
-		check(store.RegisterNode(ctx, node, "test", 200, 8080))
+		check(store.RegisterNode(ctx, node, "test", 200, 8080, 1081))
 		proxy := newProxy(true)
 		defer proxy.Close()
 		dial := func() net.Conn {
@@ -578,7 +599,9 @@ func TestConnectLifecycle(t *testing.T) {
 		if used != total || ledger != total || open != 0 || unused != 20 {
 			t.Fatal("post-replay mismatch")
 		}
-		socks := edge.Socks{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: &c, HandshakeTimeout: 3 * time.Second, Dial: func(context.Context, string) (net.Conn, error) { return net.Dial("tcp", up.Addr().String()) }}
+		connect("plain")
+		deny(ip, a, "")
+		socks := edge.Socks{AuthorizeIP: a.ForListener("plain").ValidateIP, Renew: a.Renew, Accounting: &c, HandshakeTimeout: 3 * time.Second, Dial: func(context.Context, string) (net.Conn, error) { return net.Dial("tcp", up.Addr().String()) }}
 		sl, e := net.Listen("tcp", "127.0.0.1:0")
 		check(e)
 		defer sl.Close()
@@ -609,6 +632,11 @@ func TestConnectLifecycle(t *testing.T) {
 		}
 		echo(sc, 128)
 		sc.Close()
+		wait(func() bool {
+			check(db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", sub).Scan(&used))
+			return used == total
+		})
+		connect("http")
 		conn = dial()
 		echo(conn, 64)
 		check(repo.Deactivate(ctx, user))
@@ -622,7 +650,7 @@ func TestConnectLifecycle(t *testing.T) {
 			check(db.QueryRow(ctx, "SELECT used_bytes FROM user_subscriptions WHERE id=$1", sub).Scan(&used))
 			return used == total
 		})
-		connect()
+		connect("http")
 		conn = dial()
 		api.Close()
 		deny(ip, a, "")
@@ -637,13 +665,14 @@ func TestConnectLifecycle(t *testing.T) {
 }
 
 // Exercise the actual edge handlers, ticket API and accounting against a loopback echo origin.
-func runCores(t *testing.T, a edge.Backend, c *edge.Client, ip net.IP, target net.Addr) error {
+func runCores(t *testing.T, a edge.Backend, c *edge.Client, ip net.IP, target net.Addr, selected, phase, ca string) error {
 	ctx := t.Context()
 	dial := func(ctx context.Context, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", target.String())
 	}
 	peer := &net.TCPAddr{IP: ip, Port: 12345}
 	handler := edge.Server{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: c, Context: ctx, HandshakeTimeout: 5 * time.Second, Dial: dial}
+	handler.AuthorizeIP = a.ForListener("https").ValidateIP
 	secure := httptest.NewUnstartedServer(handler)
 	secure.Listener = testListener{secure.Listener, peer}
 	dir := t.TempDir()
@@ -658,13 +687,14 @@ func runCores(t *testing.T, a edge.Backend, c *edge.Client, ip net.IP, target ne
 	secure.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
 	secure.StartTLS()
 	defer secure.Close()
+	handler.AuthorizeIP = a.ForListener("http").ValidateIP
 	handler.Plaintext = true
 	plain := httptest.NewUnstartedServer(handler)
 	plain.Listener = testListener{plain.Listener, peer}
 	plain.Start()
 	defer plain.Close()
 	ports := map[string]int{"http": plain.Listener.Addr().(*net.TCPAddr).Port, "https": secure.Listener.Addr().(*net.TCPAddr).Port}
-	socks := edge.Socks{AuthorizeIP: a.ValidateIP, Renew: a.Renew, Accounting: c, HandshakeTimeout: 5 * time.Second, Dial: dial}
+	socks := edge.Socks{AuthorizeIP: a.ForListener("plain").ValidateIP, Renew: a.Renew, Accounting: c, HandshakeTimeout: 5 * time.Second, Dial: dial}
 	for _, mode := range []string{"plain", "tls"} {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -676,17 +706,42 @@ func runCores(t *testing.T, a edge.Backend, c *edge.Client, ip net.IP, target ne
 		if mode == "tls" {
 			l = tls.NewListener(l, secure.TLS.Clone())
 		}
+		server := socks
+		server.AuthorizeIP = a.ForListener(mode).ValidateIP
 		go func() {
 			for {
 				conn, err := l.Accept()
 				if err != nil {
 					return
 				}
-				go socks.Handle(ctx, conn)
+				go server.Handle(ctx, conn)
 			}
 		}()
 	}
-	input, err := json.Marshal(map[string]any{"ports": ports})
+	if phase != "" {
+		for _, mode := range []string{"http", "plain", "https"} {
+			if phase != "connected" && mode != selected {
+				continue
+			}
+			scheme := mode
+			if mode == "plain" {
+				scheme = "socks5h"
+			}
+			proxy := fmt.Sprintf("%s://127.0.0.1:%d", scheme, ports[mode])
+			cmd := osexec.CommandContext(ctx, "curl", "-q", "-v", "--noproxy", "", "--max-time", "8", "--cacert", ca, "--proxy-cacert", cert, "--proxy", proxy, "https://example.com/")
+			var trace bytes.Buffer
+			cmd.Stderr = &trace
+			body, err := cmd.Output()
+			allowed := phase == "connected" && mode == selected
+			denied := strings.Contains(trace.String(), " 403 ") || (mode == "plain" && strings.Contains(trace.String(), "No authentication method was acceptable"))
+			if strings.Contains(strings.ToLower(trace.String()), "proxy-authorization:") || (allowed && (err != nil || string(body) != "wraplink-origin")) || (!allowed && (err == nil || !denied)) {
+				return fmt.Errorf("%s %s %s: %v %s", phase, selected, mode, err, trace.String())
+			}
+			t.Logf("curl peer=%s selected=%s phase=%s proxy=%s allowed=%t", ip, selected, phase, scheme, allowed)
+		}
+		return nil
+	}
+	input, err := json.Marshal(map[string]any{"ports": map[string]int{selected: ports[selected]}})
 	if err != nil {
 		return err
 	}

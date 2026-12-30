@@ -275,7 +275,7 @@ See the [CONNECT diagnostics and Canadian rollout guide](proxy-connect.md) for r
 1. Back up PostgreSQL and record image digests. Block ingress on every proxy port and drain active tunnels. Preserve node IDs, distinct node tokens, control keys, certificates and spool volumes.
 2. Apply migration 150, then upgrade every Backend. This retires all old grants and requires fresh registrations. Do not route traffic to an old backend. Updated nodes and backends reject the old registration and authentication formats.
 3. Upgrade all proxies and this Compose configuration. Remove old password flags and development logins from host environments. Preserve source IP through firewalls and load balancers. Check TLS, registration, command polling and settlement replay.
-4. Upgrade Web. Select a node and press Connect before importing the new V2Ray JSON or QR. Configure PS5 with HTTP host and port only. For SOCKS5 select no authentication and remote DNS. A change of public IP, address family or node requires reconnecting. Disconnect before switching servers.
+4. Upgrade Web. Select a node and press Connect before importing the new V2Ray JSON or QR. Configure PS5 with HTTP host and port only. For SOCKS5 select no authentication and remote DNS. A change of public IP, address family, node or protocol requires reconnecting. Disconnect before changing listeners. Only the selected listener accepts the grant.
 5. Test disconnected denial, active traffic, wrong node, old credentials, revocation and settled usage before admitting traffic. On failure close ingress and restore a compatible session-only stack. If reverting the schema, stop all services first and keep proxy traffic blocked until session enforcement is restored.
 
 The first active account to acquire the public address owns all traffic from that address on the selected node. A competing claim receives CLIENT_IP_IN_USE. Every device behind that NAT can use the grant and consume the owner's quota. Avoid shared networks where this is unacceptable. The backend cannot identify individual people behind CGNAT.
@@ -283,6 +283,8 @@ The first active account to acquire the public address owns all traffic from tha
 New traffic requires online authorization. Edge acknowledgment confirms the binding was received, not client reachability. Renewal checks run within 20 seconds with a five-second request timeout and a hard 60-second lease cap. Disconnect, plan suspension or exhaustion prevent renewal. Existing sockets cannot migrate between nodes.
 
 ### Isolated core regression
+
+Run `TEST_CURL=1 bash platform/scripts/proxy-lifecycle/run.sh` for verified TLS to a local HTTPS origin with simulated IPv4 and IPv6 peers. Each HTTP, HTTPS and SOCKS5 proxy must deny before Connect and after Disconnect. During Connect only the selected listener may pass. The Edge sends its listener identifier with each internal authorization. Update Backend and Edge together behind closed ingress.
 
 With sibling web, backend, platform and edge-proxy checkouts, run
 `TEST_PROXY_CORES=1 bash platform/scripts/proxy-lifecycle/run.sh` from their parent.
