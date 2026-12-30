@@ -272,6 +272,10 @@ See the [CONNECT diagnostics and Canadian rollout guide](proxy-connect.md) for r
 
 ## Session-only cutover
 
+The base Compose service sets `EDGE_PROXY_IP_AUTH_ENABLED=true` for all listeners. Direct binary startup defaults to true and rejects false. Remove `EDGE_PROXY_DEV_USERNAME`, `EDGE_PROXY_DEV_PASSWORD`, `EDGE_PROXY_HTTP_CREDENTIALS_ENABLED` and `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED` from both host and node environment files. Keep `EDGE_PROXY_AUTH_TOKEN`, `EDGE_PROXY_NETWORK_CONTROL_KEY` and certificate settings. Plain listener overlays only enable their transports.
+
+Start with clean schema 149. A previous development build of 150 may lack the protocol binding. Check for both `proxy_credentials.proxy_protocol` and the validated `proxy_active_session_only` constraint with a protocol restriction before opening traffic. Stop if either is missing. Do not force the migration version. Verify a backup restore on the target PostgreSQL image and compare settled usage and order totals before cutover. Keep the same Compose project name to reuse the accounting volume.
+
 1. Back up PostgreSQL and record image digests. Block ingress on every proxy port and drain active tunnels. Preserve node IDs, distinct node tokens, control keys, certificates and spool volumes.
 2. Apply migration 150, then upgrade every Backend. This retires all old grants and requires fresh registrations. Do not route traffic to an old backend. Updated nodes and backends reject the old registration and authentication formats.
 3. Upgrade all proxies and this Compose configuration. Remove old password flags and development logins from host environments. Preserve source IP through firewalls and load balancers. Check TLS, registration, command polling and settlement replay.
