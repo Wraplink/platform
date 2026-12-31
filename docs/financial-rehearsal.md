@@ -8,7 +8,7 @@ CI, chat, telemetry, cloud storage or unapproved systems.
 
 ## Release inputs and configuration
 
-The reviewed Backend manifest covers 207 SQL files through migration 149. Its
+For the historical clean-150 release, the reviewed Backend manifest covers 207 SQL files through migration 149. Its
 SHA-256 is `690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646`.
 Platform verifies both 150 scripts separately with scripts/financial-150.sha256. The combined inventory is 209 files. A restored clean 150 must skip all migrations and pass the proxy binding checks. Retain only session-compatible rollback images. Recheck main before use. Stop for a newer schema or manifest until the schema,
 projection and recovery policy have been reviewed and retested. This release
@@ -38,6 +38,8 @@ application access and again after testing the restored copies. For older
 baselines the runner verifies the legacy method and the expected migration
 objects. If a live setting differs, stop and obtain an independently reviewed
 plan. Never change production flags to satisfy a rehearsal.
+
+For Backend #168 the [151 release gate](edge-release.md#route-revision-hotfix-candidate-backend-168) supersedes the historical 150 target. The runner derives its target from the pinned checkout. An input at clean 150 receives only 151 on the isolated copy. An input at 151 requires the matching 211-file manifest and skips all migrations. The disabled-feature gate still applies. An enabled source requires separate review and must never be modified to clear this check.
 
 ## 1. Operator on the central server
 

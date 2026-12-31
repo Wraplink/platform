@@ -8,6 +8,21 @@ These commands are for operator review. Deployment, production probes, activatio
 - [ ] Review [migration allocation](https://github.com/Wraplink/backend/blob/54f3ffe657daa7ad53a17cb4abfca79e36bed1e0/docs/migration-allocation.md). Verify the installed schema version, Factory Reset at 139 if already applied, and installed SQL hashes. Do not skip 140–148.
 - [ ] Verify agents, leases, quota, session and DNS snapshots, read-only probes, both address families and application acceptance before activation.
 
+## Route revision hotfix candidate (Backend #168)
+
+The clean-150 rollout below is historical for this candidate. On a verified 150 restore only 151 is pending. Never replay 150. Verify the full manifest with `bash scripts/check-financial-release.sh services/backend`. Expect 211 SQL files for the hotfix. Keep crypto disabled. Do not change live affinity to make an offline preflight pass. The financial toolkit requires a disabled baseline and must stop on enabled production settings. Use synthetic grants for the separate network regression.
+
+Run from Platform with a fresh disposable PostgreSQL 17 database migrated to 151, matching Backend and DNS Control checkouts and no path to production.
+
+~~~bash
+: "${TEST_DATABASE_URL:?isolated disposable database only}"
+bash scripts/test-edge-affinity.sh services/backend services/dns-control
+~~~
+
+The bridge executes lease maintenance between snapshot fetch and selection. Require consistent A and AAAA assignments across controllers, failover and no automatic failback. Confirm real policy changes still reject stale selections with Backend's PostgreSQL tests. Test only 151 down and up on disposable copies. A rollback of the new trigger restores the defect. Retain 151 for application rollback when rehearsed.
+
+Before any production approval require a secure backup, a separately approved production-derived rehearsal matching the observed flags, timed lock acquisition and a reviewed maintenance window. The existing clean-150 no-migration procedure cannot install this fix. After approved rollout, check probe reasons and verify a real Developer query creates a stable binding. Never mark the issue resolved from a probe alone.
+
 ## Choose one maintenance procedure
 
 Use the [secure financial rehearsal toolkit](financial-rehearsal.md) and [finance production upgrade and recovery runbook](finance-production-upgrade.md) alongside this checklist. Their release tables are historical evidence. Follow the [unified approval checklist](finance-crypto-production-upgrade-rehearsal.md). Record current main SHAs, tested image identities, deployed project names, overlays and installed SQL hashes again. Backend #163 at 7650829 changes cancellation handling without changing the 207 migration files. Rebuild and qualify the release image even when the schema matches.

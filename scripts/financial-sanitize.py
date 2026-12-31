@@ -330,7 +330,7 @@ def main():
         require(re.search(rb'Dumped from database version: 17[. ]',toc), 'PostgreSQL 17 required')
         restore('raw',args.archive)
         version = sql('raw','SELECT version,dirty FROM schema_migrations')
-        require(re.fullmatch(r'(13[89]|14[0-9]|150)\|f',version),'Dirty or unsupported schema')
+        require(re.fullmatch(r'(13[89]|14[0-9]|150|151)\|f',version),'Dirty or unsupported schema')
         v = int(version.split('|')[0])
         stage = 'trusted schema reconstruction'
         # Run migrate on loopback only. No raw database credentials or host mounts.
