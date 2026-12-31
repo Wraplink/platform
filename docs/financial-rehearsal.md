@@ -10,7 +10,7 @@ CI, chat, telemetry, cloud storage or unapproved systems.
 
 The reviewed Backend manifest covers 207 SQL files through migration 149. Its
 SHA-256 is `690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646`.
-Recheck main before use. Stop for a newer schema or manifest until the schema,
+Platform verifies both 150 scripts separately with scripts/financial-150.sha256. The combined inventory is 209 files. A restored clean 150 must skip all migrations and pass the proxy binding checks. Retain only session-compatible rollback images. Recheck main before use. Stop for a newer schema or manifest until the schema,
 projection and recovery policy have been reviewed and retested. This release
 adds no required gateway or affinity variables for the disabled rollout.
 Keep the existing Compose project and overlays, exclude compose.crypto.yml,
@@ -32,7 +32,7 @@ forces `WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED=false`. Do not enable SMTP.
 From 147 onward the sanitizer and runner require a clean reviewed version,
 disabled finance switches and exactly one disabled crypto payment method.
 At 148 the crypto policy must also contain JSON boolean false in `Enabled`.
-At 149 affinity must contain JSON boolean false in `edge_settings.enabled`.
+At 149 and 150 affinity must contain JSON boolean false in `edge_settings.enabled`.
 A missing row, missing key, null or string value fails. These checks run before
 application access and again after testing the restored copies. For older
 baselines the runner verifies the legacy method and the expected migration
@@ -61,7 +61,7 @@ docker compose ls
 read -rp 'Central project name: ' PROJECT
 git -C "$TOOLS" rev-parse HEAD
 git -C "$BACKEND" rev-parse HEAD
-bash "$BACKEND/scripts/check-edge-release.sh"
+bash "$TOOLS/scripts/check-financial-release.sh" "$BACKEND"
 PG_ID=$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=postgres)
 [[ -n $PG_ID && $PG_ID != *$'\n'* ]]
 docker exec "$PG_ID" sh -ec 'df -h "$PGDATA"'
@@ -74,7 +74,7 @@ time WRAPLINK_ENCRYPTED_STORAGE=YES bash "$TOOLS/scripts/financial-backup.sh" ba
 printf '%s\n' "$RUN"
 ~~~
 
-Stop on a dirty or unexpected ledger, version outside 138–149, wrong extensions,
+The reported production baseline must be clean 150 with no pending SQL. Stop on any discrepancy. For historical labs stop on a dirty ledger, version outside 138–150, wrong extensions,
 unexpected migration list, or PostgreSQL major other than 17. The backup is a
 consistent pg_dump custom archive. Inspection counts are a separate snapshot.
 Record the digest in a separate authenticated operator record. SHA-256 detects
@@ -118,7 +118,7 @@ printf '%s\n' "$LAB"
 ~~~
 
 The raw cluster has no network or host mounts. It reconstructs a trusted schema
-at the observed clean version from the reviewed manifest through 149. Both
+at the observed clean version from the reviewed manifests through 150. Both
 schemas pass through pg_dump/restore to normalize PostgreSQL expressions. Extra,
 missing or changed tables and columns, unexpected constraints and indexes, and
 unreviewed migration files stop projection. Review any new schema before changing
@@ -187,7 +187,7 @@ time bash scripts/rehearse-financial-database.sh "$BACKEND" "$LAB/projected/sani
 ~~~
 
 Require successful exit, both PASS results, empty diffs, verified images,
-clean 149 and disabled feature gates. Review report.json for before/after and
+clean 150 and disabled feature gates. Review report.json for before/after and
 rollback hashes and counts. timings.tsv measures milliseconds including startup.
 The forward sum excludes the disposable 144 replay. The restore measurements
 exclude application startup and reconciliation. Record total wall time from
@@ -196,7 +196,7 @@ timing is a production recovery objective. Protect the private reports and
 compare per-currency totals against the source owner’s statements.
 
 Migrations run individually, including 146 reservations, 147 preferences, 148
-crypto and 149 affinity when pending. The 144 replay is disposable only.
+crypto, 149 affinity and 150 proxy sessions when pending in historical fixtures. The 144 replay is disposable only.
 The runner compares all original columns plus currency totals, restores both
 archives into fresh databases, and checks candidate and previous application
 health, English, Persian, plans and disabled crypto. Previous images run on both an independent upgraded copy and the restored original schema. SKIPPED is never app approval.

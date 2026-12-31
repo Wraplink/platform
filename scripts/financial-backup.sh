@@ -10,9 +10,7 @@ backend=$(realpath "$3")
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && -s .env && -f compose.yml ]]
 [[ $mode == inspect && $# == 3 || $mode == backup && $# == 4 ]]
 [[ $(git -C "$backend" branch --show-current) == main ]]
-[[ $(sha256sum "$backend/scripts/edge-release.sha256" | cut -c1-64) == 690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646 ]]
-(cd "$backend"; sha256sum --quiet --strict -c scripts/edge-release.sha256
- diff <(awk '{print $2}' scripts/edge-release.sha256 | sort) <(printf '%s\n' migrations/*.sql | sort))
+bash "$(dirname "$0")/check-financial-release.sh" "$backend"
 id=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=postgres)
 [[ $id && $id != *$'\n'* ]]
 [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id") == "$PWD" ]]
@@ -38,7 +36,7 @@ FROM pg_tables WHERE schemaname='public' AND tablename ~ '^(users$|plans$|user_s
 \gexec
 ROLLBACK;
 SQL
-[[ $state =~ ^(13[89]|14[0-9])\|f$ ]] || { echo 'Dirty or unsupported source' >&2; exit 1; }
+[[ $state =~ ^(13[89]|14[0-9]|150)\|f$ ]] || { echo 'Dirty or unsupported source' >&2; exit 1; }
 for path in "$backend"/migrations/*.up.sql; do
   name=${path##*/}
   if ((10#${name%%_*} > ${state%|f})); then printf 'Pending %s\n' "$name"; fi

@@ -10,12 +10,12 @@ Release source is **main**. The following are observed GitHub main revisions and
 
 | Repo | Observed main revision | Main CI |
 |---|---|---|
-| Backend | 76508291c7d3e088645ab4bba2a8f52d89a10033 | [52119846534](https://github.com/WrapLink/backend/actions/runs/52119846534) passed |
-| Web | 0e0791fba3fe2f0f4e47d9ccf044a775aadac835 | [52377508556](https://github.com/WrapLink/web/actions/runs/52377508556) passed |
-| Platform | a2f1093801c6e4c10679de91606b02e4730333ce | [Financial upgrade checks](https://github.com/Wraplink/platform/actions/runs/52303362232) passed after #93 |
+| Backend | d010477e2687b4939915f83bdd69317f2a707a7e | [52904752442](https://github.com/Wraplink/backend/actions/runs/52904752442) passed |
+| Web | 20abca186b4946c4ce83016a4673a14791abd36a | [52904947578](https://github.com/Wraplink/web/actions/runs/52904947578) passed |
+| Platform | 6b35936e1699af7f6708d69e54b450a6f47e9892 | [52774988273](https://github.com/Wraplink/platform/actions/runs/52774988273) passed |
 | DNS Control | dc4deba34bbab2a9a513a312dd765b22ceac1b2c | [52120261375](https://github.com/WrapLink/dns-control/actions/runs/52120261375) passed |
 | Edge Agent | 58ca395971ba1b35bfd708f12619f5e35e58bd43 | [51973278900](https://github.com/WrapLink/edge-agent/actions/runs/51973278900) passed |
-| Edge Proxy | b0483a0bc80b167a9223ea78ca9fe0ca8410f2bf | [50618557968](https://github.com/WrapLink/edge-proxy/actions/runs/50618557968) passed |
+| Edge Proxy | e67e42715e512a3af9fcd6e302eca5b4b3d3c3f2 | [52774567728](https://github.com/Wraplink/edge-proxy/actions/runs/52774567728) passed |
 
 Confirmed merged: Backend [#159](https://github.com/WrapLink/backend/pull/159), [#161](https://github.com/WrapLink/backend/pull/161), Web [#180](https://github.com/WrapLink/web/pull/180), [#184](https://github.com/WrapLink/web/pull/184), Platform [#88](https://github.com/WrapLink/platform/pull/88), [#90](https://github.com/WrapLink/platform/pull/90).
 
@@ -27,7 +27,7 @@ Post-merge Backend main CI [52119846534](https://github.com/WrapLink/backend/act
 
 ## 2. Migration inventory
 
-The earlier [December 22 production guide](WrapLink-production-2026-12-22.md) targets schema 138; this is not an actual measurement of the running DB. Factory reset (139) may already be deployed. Compared to the documented Backend revision, all 185 historical SQL file Git blobs are unchanged. Main adds 22 SQL files for 139–149. The release manifest lists all 207 SQL filenames and the SHA-256/Git blob hashes of the new up/down files were independently checked. Run the complete manifest check on the candidate checkout.
+The operator reports production at 150. Confirm this read-only before maintenance. Backend retains the reviewed 207 files through 149. Platform pins the two migration 150 files separately in scripts/financial-150.sha256. Verify all 209 with scripts/check-financial-release.sh.
 
 | Migration | Purpose / dependency | Synthetic CI up duration |
 |---|---|---:|
@@ -42,10 +42,11 @@ The earlier [December 22 production guide](WrapLink-production-2026-12-22.md) ta
 | 147 | User preference FK to users and financial_currency | 85 ms |
 | 148 | Crypto invoice, transfer, delivery replay/audit and financial refund/card guards; depends on 140–147 and existing users/subscriptions/discounts/payments; method and policy default off | 92 ms |
 | 149 | Disabled edge settings, bindings, audit, entitlement cleanup and heartbeat tracking | 94 ms |
+| 150 | Session-only proxy credentials, binding trigger, node acknowledgement and readiness | Already installed per operator |
 
 These timings are from the earlier Backend main CI run [51972966536](https://github.com/WrapLink/backend/actions/runs/51972966536) before #163 (which did not change SQL), not production estimates; lock contention, volume, existing data and I/O can differ. 139 and 149 have no explicit transaction wrapper in their up files; inspect DB state after any failure. 143 may reject incompatible existing permission codes; 146 may reject duplicate reference data on installations with draft finance populated. 148 explicitly disables the legacy crypto method. Require it already disabled and no unsettled crypto history. Many down scripts reject populated financial records; 149 down removes affinity audit/state. Never run down/force/rename or delete history in production.
 
-Exact pending set depends on actual clean schema: 138 → 139–149; 139 → 140–149; 147 → 148–149; 148 → 149. If earlier than 138, inventory all pending files and separately review earlier network/accounting migrations before extending this rehearsal. The golang-migrate ledger is current version/dirty, not a cryptographic history. Check deployed migration artifacts and actual schema. Stop if an earlier draft used 139 for finance or advanced to 149 without finance.
+A clean 150 has zero pending migrations. Stop on any other production ledger. Earlier baselines are supported only for offline history tests. Migration 150 revokes old credentials and takes proxy nodes offline until they register again. Never replay it or roll back to pre-session listeners. See [session-only acceptance](proxy-connect.md).
 
 ## 3. Configuration and dependencies
 
@@ -145,15 +146,15 @@ set -Eeuo pipefail
 umask 077
 git clone --branch main https://github.com/WrapLink/platform.git platform-lab
 cd platform-lab
-mkdir services
+mkdir -p services
 git clone --branch main https://github.com/WrapLink/backend.git services/backend
 git clone --branch main https://github.com/WrapLink/web.git services/web
 git rev-parse HEAD
 git -C services/backend rev-parse HEAD
 git -C services/web rev-parse HEAD
-bash services/backend/scripts/check-edge-release.sh
+bash scripts/check-financial-release.sh services/backend
 read -rp 'Actual clean production schema version: ' VERSION
-[[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" -le 149 ]]
+[[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" -le 150 ]]
 for f in services/backend/migrations/*.up.sql; do
   n=${f##*/}; n=${n%%_*}
   if (( 10#$n > VERSION )); then printf '%s\n' "$f"; fi
@@ -171,7 +172,7 @@ WRAPLINK_DISCARD_LAB=YES WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPRO
   bash "$REHEARSAL" "$PWD/services/backend" "$DUMP" "$HASH" "$EVIDENCE"
 ~~~
 
-The script verifies archive hash, PostgreSQL 17, clean version (138–149), dependency objects and disabled legacy crypto method; refuses a running standard production Compose project on the chosen daemon; creates a uniquely named internal Docker network, fresh PostgreSQL and no published ports. It captures row counts and SHA-256 of ordered canonical representations of **all original public tables** except schema_migrations, projecting only original columns (149 adds columns), plus aggregate finance inventory. It applies each pending migration using the standard migrate image with timing, rehearses 144 down/up only if reached from pre-144, requires no historical data changes, all constraints validated/indexes ready, disabled feature flags and clean schema 149. It restores old and upgraded dumps into separate fresh DBs and compares the appropriate fingerprints. It removes only its own container/volume/network and does not start application services. Earlier or dirty schema, invalid objects, mismatch, any data difference or error is a stop condition. Never bypass guards or force migration state.
+The script verifies archive hash, PostgreSQL 17, clean version (138–150), dependency objects and disabled legacy crypto method; refuses a running standard production Compose project on the chosen daemon; creates a uniquely named internal Docker network, fresh PostgreSQL and no published ports. It captures row counts and SHA-256 of ordered canonical representations of **all original public tables** except schema_migrations, projecting only original columns (149 adds columns), plus aggregate finance inventory. It applies each pending migration using the standard migrate image with timing, rehearses 144 down/up only if reached from pre-144, requires no historical data changes, all constraints validated/indexes ready, disabled feature flags and clean schema 150. It restores old and upgraded dumps into separate fresh DBs and compares the appropriate fingerprints. It removes only its own container/volume/network and does not start application services. Earlier or dirty schema, invalid objects, mismatch, any data difference or error is a stop condition. Never bypass guards or force migration state.
 
 Accept only result.txt PASS, matching original/restored fingerprints, empty legacy-rows.diff, financial-inventory.diff, rollback.diff, upgraded-restore.diff and 144-replay.diff where applicable, valid constraints/indexes, dump hashes, database image IDs and actual timing. Manually compare source statements and expected original amounts in a protected environment. Review sequence values, schema/roles/ACLs and custom constraints separately; the script restores with --no-owner --no-acl into the lab role. A logical restore is not PITR. These checks prove the database-only rehearsal, not app rollback or the deployed fleet. Use the linked toolkit for automatic app checks. Preload both lab images before disconnecting.
 
@@ -314,7 +315,7 @@ rm -f "$ART/lab-pg.env" "$ART/lab-backend.env"
 unset PW
 ~~~
 
-Use the same sanitized lab settings adapted to old image requirements; no production secrets. If old app fails against schema 149, application-only rollback is unverified. Do not proceed without a reviewed forward repair/recovery plan. Record exact tested revisions, effective flags, image IDs, registry digests (if present), image archive hashes and restore/migration durations. Locally built images may have empty RepoDigests; image ID and archive hash identify the actual tested image. The commands are prepared, not executed.
+Use the same sanitized lab settings adapted to old image requirements; no production secrets. If old app fails against schema 150, application-only rollback is unverified. Do not proceed without a reviewed forward repair/recovery plan. Record exact tested revisions, effective flags, image IDs, registry digests (if present), image archive hashes and restore/migration durations. Locally built images may have empty RepoDigests; image ID and archive hash identify the actual tested image. The commands are prepared, not executed.
 
 ## 7. Production upgrade commands — NOT AUTHORIZED
 
@@ -351,7 +352,7 @@ for r in platform backend web; do
   cmp "$SAVE/$r.candidate-revision" "$ART/$r.revision"
 done
 sha256sum -c "$SAVE/env.sha256"
-bash services/backend/scripts/check-edge-release.sh
+bash scripts/check-financial-release.sh services/backend
 dc config --quiet
 dc config --format json | python3 scripts/check-accounting.py
 dc config --format json | python3 -c '
@@ -366,13 +367,8 @@ for s in backend web; do
   docker image load -i "$ART/$s.tested.tar"
   test "$(docker image inspect "$(cat "$ART/$s.tag")" -f '{{.Id}}')" = "$(cat "$ART/$s.image-id")"
 done
-# Load the approved migration image archive/digest if not already available.
-MIG_ID=$(awk 'NR==2 {print $1}' "$EVIDENCE/database-images.txt")
-docker image inspect "$MIG_ID" >/dev/null
-mig_tag="wraplink-release/migrate:$(basename "$SAVE")"
-docker image tag "$MIG_ID" "$mig_tag"
-printf 'services:\n  backend:\n    image: %s\n  web:\n    image: %s\n  migrate:\n    image: %s\n' \
-  "$(cat "$ART/backend.tag")" "$(cat "$ART/web.tag")" "$mig_tag" > "$SAVE/candidate.yml"
+printf 'services:\n  backend:\n    image: %s\n  web:\n    image: %s\n' \
+  "$(cat "$ART/backend.tag")" "$(cat "$ART/web.tag")" > "$SAVE/candidate.yml"
 dc -f "$SAVE/candidate.yml" config --quiet
 test "$(docker inspect -f '{{.Image}}' "$(dc ps -q postgres)")" = "$(awk 'NR==1 {print $1}' "$EVIDENCE/database-images.txt")"
 db -Atc 'SELECT version||chr(124)||dirty::text FROM schema_migrations' > "$SAVE/current-version"
@@ -381,9 +377,11 @@ cmp "$SAVE/current-version" "$EVIDENCE/schema.before"
 
 Any unexpected revision/image/overlay/config/mount/schema difference is a stop condition. The recorded source SHAs are evidence, not hardcoded deployment targets; main must still match the approved lab. Record updated CI if docs-only main moves. The image IDs must match the tested target architecture/build arguments. Confirm PG image parity before deployment.
 
-**Final maintenance and migrate only after approval.** Use an exclusive operator window, freeze external writers and ensure a recovery point consistent with journals. Keep ingress drained. Take a new final backup, not the pre-existing staging archive.
+**Final maintenance on clean 150 only after approval.** Use an exclusive operator window, freeze external writers and ensure a recovery point consistent with journals. Keep ingress drained. Take a new final backup, not the pre-existing staging archive.
 
 ~~~bash
+test "$(db -Atc 'SELECT version||chr(124)||dirty::text FROM schema_migrations')" = '150|false'
+db < scripts/financial-preflight.sql
 dc stop web backend
 db -c "SELECT application_name,state,count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() GROUP BY 1,2"
 # Require no remaining unapproved writers; do not terminate sessions blindly.
@@ -415,11 +413,8 @@ production_fingerprint() {
 }
 production_fingerprint > "$SAVE/rows.before"
 test "$(db -Atc "SELECT count(*) FROM payment_method_settings WHERE method='crypto' AND enabled IS FALSE")" = 1
-start=$(date +%s)
-# Default Compose command uses the actual env-resolved URL and mounted migrations.
-dc -f "$SAVE/candidate.yml" run --rm --no-deps --pull never migrate > "$SAVE/migrate.log" 2>&1
-printf 'Migration seconds: %s\n' "$(( $(date +%s)-start ))" > "$SAVE/migration-duration"
-test "$(db -Atc 'SELECT version||chr(124)||dirty::text FROM schema_migrations')" = '149|false'
+# Already at 150. No migration command is authorized or needed.
+test "$(db -Atc 'SELECT version||chr(124)||dirty::text FROM schema_migrations')" = '150|false'
 db < scripts/financial-inventory.sql > "$SAVE/inventory.after.csv"
 diff -u "$SAVE/inventory.before.csv" "$SAVE/inventory.after.csv" > "$SAVE/inventory.diff"
 production_fingerprint > "$SAVE/rows.after"
@@ -439,7 +434,9 @@ for i in $(seq 1 60); do curl -fsS --max-time 5 "http://$BACKEND_BIND/health/liv
 curl -fsS --max-time 10 "http://$BACKEND_BIND/health/live"
 curl -fsS --max-time 10 "http://$BACKEND_BIND/api/v1/plans" >/dev/null
 curl -fsS --max-time 10 "http://$BACKEND_BIND/api/v1/payment-methods" >/dev/null
-# PAUSE: ensure existing node registration, policy and usage flows are healthy.
+# For a combined rollout, verify agents then controllers per edge-release.md.
+read -rp 'Fleet registration, policy and usage verified? Type VERIFIED: ' gate
+test "$gate" = VERIFIED
 dc -f "$SAVE/candidate.yml" up -d --no-build --pull never --no-deps --force-recreate web
 web_id=$(dc ps -q web)
 test "$(docker inspect -f '{{.Image}}' "$web_id")" = "$(cat "$ART/web.image-id")"
@@ -456,7 +453,7 @@ If any condition fails, keep ingress closed and investigate; never blindly retry
 
 ## 8. Rollback and disaster recovery
 
-Routine rollback is application-only, if the exact previous images proved compatible with schema 149 in the lab. Keep the upgraded schema and all records; disable/keep disabled new switches, keep ingress frozen. Do not run down, force, factory reset or restore the original dump over newly written data. Review previous Compose/config model from private archive and keep actual project/mounts. If old model differs, reconstruct and review it with the same working dir and bind paths rather than blindly overwriting files. Stop if not rehearsed.
+Require a session-only compatible prior Backend, Web and proxy. Keep revoked credentials revoked. Routine rollback is application-only, if the exact previous images proved compatible with schema 150 in the lab. Keep the upgraded schema and all records; disable/keep disabled new switches, keep ingress frozen. Do not run down, force, factory reset or restore the original dump over newly written data. Review previous Compose/config model from private archive and keep actual project/mounts. If old model differs, reconstruct and review it with the same working dir and bind paths rather than blindly overwriting files. Stop if not rehearsed.
 
 ~~~bash
 # Separately approved rollback, same production dc helper, writers drained.
@@ -470,6 +467,9 @@ printf 'services:\n  backend:\n    image: %s\n  web:\n    image: %s\n' \
 dc -f "$SAVE/rollback.yml" config --quiet
 # Old config/flags must match the successfully tested rollback model.
 dc -f "$SAVE/rollback.yml" up -d --no-build --pull never --no-deps --force-recreate web
+# For a combined rollback, restore compatible controllers then agents here.
+read -rp 'Session-only fleet verified? Type VERIFIED: ' gate
+test "$gate" = VERIFIED
 dc -f "$SAVE/rollback.yml" up -d --no-build --pull never --no-deps --force-recreate backend
 test "$(docker inspect -f '{{.Image}}' "$(dc ps -q backend)")" = "$(cat "$SAVE/backend.previous-image")"
 test "$(docker inspect -f '{{.Image}}' "$(dc ps -q web)")" = "$(cat "$SAVE/web.previous-image")"
@@ -477,7 +477,7 @@ db -c 'SELECT version,dirty FROM schema_migrations;'
 dc ps
 ~~~
 
-Repeat all health and network checks before reopening. If migration is dirty, preserve actual DB, WAL, backups and logs; no force/renumber/delete or automatic rerun. If old app cannot work against 149, prefer forward repair.
+Repeat all health and network checks before reopening. If migration is dirty, preserve actual DB, WAL, backups and logs; no force/renumber/delete or automatic rerun. If old app cannot work against 150, prefer forward repair.
 
 Full database restoration is separate disaster recovery requiring approval. A pre-upgrade dump could rewind new payments, receipts, subscriptions and usage. Never use restore.sh in-place for schema rollback. Restore to a fresh instance/volume using the method in §5 or PITR; verify schema, roles/ACLs, extensions, constraints, indices, row/accounting inventory and old app/readiness. Reconcile writes since backup against statements, payment and edge journal records. Only after explicit operator/data owner authorization may there be a recovered DB cutover. Keep the original isolated for recovery/forensics.
 
@@ -485,7 +485,7 @@ Full database restoration is separate disaster recovery requiring approval. A pr
 
 - [x] Verify all six original PRs and #163 merged, migration inventory and SQL hashes verified.
 - [x] Verify post-merge Backend main CI for #163.
-- [x] Review disabled default configuration and extra 149 migration; identify open follow-up PRs.
+- [x] Review disabled defaults and session-only proxy requirements through 150.
 - [ ] Measure real clean production schema/PostgreSQL version, deployed images and actual node/overlay configuration.
 - [ ] Obtain approved sanitized production archive; complete real restore, migrations, inventory and recovery tests; record timings.
 - [ ] Test exact app builds and rollback images against production-derived copies; verify deployed fleet compatibility and legacy workflows. Record actual image IDs/digests and archive hashes.

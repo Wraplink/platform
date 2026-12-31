@@ -11,7 +11,6 @@ import subprocess as sp
 import signal
 import time
 
-MANIFEST = '690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646'
 EMAIL_SCHEMA = '2748ccd0afda0257d69b97bf013e7cbd05a6442448e9624ecfedc37f1075b275'
 # Every object (including omitted ones) must match the pinned migrations.
 # A column absent from this projection never carries source data.
@@ -296,12 +295,7 @@ def main():
                 'Require operator-owned private directories')
     verify(args.archive,args.sha256)
     migrations = backend/'migrations'
-    require(digest(backend/'scripts/edge-release.sha256')==MANIFEST,'Unreviewed migration set')
-    run('sha256sum','--strict','--quiet','-c','scripts/edge-release.sha256',cwd=backend)
-    require(set(x.name for x in migrations.iterdir()) ==
-            {Path(x.split()[1]).name for x in (backend/'scripts/edge-release.sha256').read_text().splitlines()},
-            'Unexpected migration files')
-
+    run('bash', str(Path(__file__).with_name('check-financial-release.sh').resolve()), str(backend))
     def docker(*a, **kw):
         return run('docker','--host=unix:///var/run/docker.sock',*a,**kw)
     require(not docker('ps','-q','--filter','label=com.docker.compose.project=wraplink'),
@@ -336,7 +330,7 @@ def main():
         require(re.search(rb'Dumped from database version: 17[. ]',toc), 'PostgreSQL 17 required')
         restore('raw',args.archive)
         version = sql('raw','SELECT version,dirty FROM schema_migrations')
-        require(re.fullmatch(r'(13[89]|14[0-9])\|f',version),'Dirty or unsupported schema')
+        require(re.fullmatch(r'(13[89]|14[0-9]|150)\|f',version),'Dirty or unsupported schema')
         v = int(version.split('|')[0])
         stage = 'trusted schema reconstruction'
         # Run migrate on loopback only. No raw database credentials or host mounts.

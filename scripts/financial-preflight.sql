@@ -5,7 +5,7 @@ DECLARE
  v bigint;
 BEGIN
  SELECT version INTO STRICT v FROM schema_migrations;
- IF v IS NULL OR v NOT BETWEEN 147 AND 149 OR EXISTS (
+ IF v IS NULL OR v NOT BETWEEN 147 AND 150 OR EXISTS (
    SELECT FROM schema_migrations WHERE dirty IS DISTINCT FROM false
  ) THEN RAISE EXCEPTION 'dirty or unreviewed financial schema'; END IF;
  IF (SELECT count(*) FROM financial_settings)<>1 OR EXISTS(
@@ -30,6 +30,11 @@ BEGIN
   ) THEN RAISE EXCEPTION 'initial rollout requires disabled edge affinity'; END IF;
  ELSIF to_regclass('network_edge_affinity') IS NOT NULL THEN
   RAISE EXCEPTION 'unexpected affinity schema before migration 149';
+ END IF;
+ IF v = 150 AND (NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid=to_regclass('public.proxy_credentials') AND conname='proxy_active_session_only' AND convalidated)
+    OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.proxy_tunnel_tickets') AND tgname='proxy_binding' AND tgenabled IN ('O','A'))
+    OR to_regclass('proxy_pending_node_idx') IS NULL) THEN
+  RAISE EXCEPTION 'missing proxy session safeguards at 150';
  END IF;
  IF to_regclass('financial_preference') IS NULL OR to_regclass('financial_reservation') IS NULL OR to_regclass('financial_settlement') IS NULL OR to_regclass('financial_report') IS NULL OR to_regclass('financial_plan_prices') IS NULL THEN
   RAISE EXCEPTION 'financial migrations incomplete';

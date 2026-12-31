@@ -4,9 +4,7 @@
 
 For the actual upgrade use the [combined maintenance decision](edge-release.md#choose-one-maintenance-procedure) and the restricted backup, sanitization, per-version checks and rollback rehearsal in [financial-rehearsal.md](financial-rehearsal.md). The short example below is for a synthetic fixture or an already sanitized lab source only. Never transfer raw customer data into an ordinary test environment.
 
-The reviewed Backend release 54f3ffe includes Factory Reset at 139, Finance #159 at 140–147, Crypto #161 at 148 and affinity #162 at 149. The combined release passed the checksum preflight. Both source integration orders produced tree be2bfa67fb81a8aa2b9d878dbd546ad47eba96b2. Database execution always follows increasing version order. Installing the schema does not authorize payment or affinity activation.
-
-Compare the actual release artifact against the reviewed inventory. Never install 149 while missing 140–148. A version ledger cannot fill those gaps later. For a restored copy at 147, verify 148 then 149 and rehearse rollback on synthetic, unused data only. Never run financial down scripts against retained records.
+The current inventory covers Factory Reset at 139, Finance at 140–147, Crypto at 148, affinity at 149 and session-only proxy at 150. Compare all 209 files with the deployed artifacts. The following example assumes a sanitized 150 baseline. A dirty or different version requires separate review.
 
 Use a secure operator host with PostgreSQL 17 tools, protected libpq service definitions for source and an empty isolated restore database, and encrypted backup storage. Never use a shared database as the restore target. Run in Bash after authorization. Save the deployed SQL hashes separately from the release manifest.
 
@@ -15,7 +13,7 @@ set -euo pipefail
 umask 077
 : "${BACKUP_DIR:?}" "${DEPLOYED_BACKEND:?}" "${RELEASE_BACKEND:?}"
 cd "$RELEASE_BACKEND"
-bash scripts/check-edge-release.sh
+bash "${RELEASE_PLATFORM:?reviewed Platform checkout}/scripts/check-financial-release.sh" "$RELEASE_BACKEND"
 (cd "$DEPLOYED_BACKEND"; sha256sum migrations/*.sql) > "$BACKUP_DIR/deployed.sha256"
 sha256sum --quiet -c "$BACKUP_DIR/deployed.sha256"
 export PGSERVICE=affinity_sanitized_source
@@ -36,11 +34,11 @@ Stop on dirty state, an unexpected version, missing Factory Reset at 139, mismat
 ```bash
 : "${RESTORE_URL:?isolated restore only}"
 psql -X "$RESTORE_URL" -c 'select current_database(),inet_server_addr(),version,dirty from schema_migrations'
-migrate -path migrations -database "$RESTORE_URL" up
+test "$(psql -XAt "$RESTORE_URL" -c 'SELECT version,dirty FROM schema_migrations')" = "150|f"
 psql -X "$RESTORE_URL" -c "SELECT version,dirty,edge_settings->>'enabled' FROM schema_migrations CROSS JOIN network_domain_policy_revision"
 ```
 
-Expect 149, false, false for the first upgrade. For rollback rehearsal on a disposable synthetic fixture only, run `migrate -path migrations -database "$RESTORE_URL" down 1`, verify 148 clean, then repeat up. Financial down migrations can refuse to discard audited or settled data. Never force the ledger. On a production incident disable affinity, wait for all snapshots and DNS TTLs, revert applications in the [runbook order](edge-affinity.md#rollback) and retain schema and volumes. For disaster recovery restore into a separate cluster, reconcile payments, holds, usage and WAL to an approved point, validate, and obtain separate cutover approval. Never overwrite a live ledger with this dump.
+Expect clean 150 and both activation flags false. On a 150 restore skip migration and verify session-only proxy binding. Rehearse rollback by independent restore and compatible images only.
 
 ## Approved clients only
 See [release checklist and automated scenarios](edge-release.md) for the acceptance runner, monitoring limits and rollback commands.

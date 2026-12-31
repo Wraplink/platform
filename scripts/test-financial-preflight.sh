@@ -61,6 +61,8 @@ sql -f financial-preflight.sql
 sql -c 'UPDATE schema_migrations SET dirty=true'
 reject 'dirty schema'
 sql -c 'UPDATE schema_migrations SET dirty=false,version=150'
+reject 'missing proxy safeguards'
+sql -c 'UPDATE schema_migrations SET version=151'
 reject 'unreviewed schema'
 sql -c 'UPDATE schema_migrations SET version=149'
 summary=$(sql -f financial-inventory.sql)
