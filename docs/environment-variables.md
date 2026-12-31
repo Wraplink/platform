@@ -372,7 +372,7 @@ Apply Backend migrations through at least 129 first. Follow the [Edge Proxy cuto
 
 ## Edge Proxy deployment
 
-Set the Backend flags on the central host and the node configuration on each Proxy host. Apply Backend migrations through at least 129 before enabling Proxy.
+Set the Backend flags on the central host and the node configuration on each Proxy host. Apply Backend migrations through 150 before enabling Proxy. Follow the [session-only cutover](edge-proxy.md#session-only-cutover) and remove retired development logins and credential switches.
 
 | Central Backend variable | Purpose |
 | --- | --- |
@@ -397,6 +397,7 @@ Set the following in the file selected by `EDGE_PROXY_ENV_FILE`, using `config/e
 
 | Variable | Purpose and default |
 | --- | --- |
+| `EDGE_PROXY_IP_AUTH_ENABLED` | Mandatory on every listener. Base Compose sets true. The standalone binary rejects false. |
 | `EDGE_PROXY_NODE_ID`, `EDGE_PROXY_REGION` | Unique node identity matching the Backend token map, and its reporting region. |
 | `EDGE_PROXY_AUTH_TOKEN` | This node’s token from the Backend map. |
 | `EDGE_PROXY_BACKEND_URL` | Reachable HTTPS Backend base URL trusted by the container. |

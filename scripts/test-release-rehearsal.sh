@@ -8,7 +8,7 @@ for dir in . services/backend services/web; do
   printf '%s ' "$dir"
   git -C "$dir" rev-parse HEAD
 done | tee "$evidence"
-bash services/backend/scripts/check-edge-release.sh
+bash scripts/check-financial-release.sh services/backend
 bash scripts/test-crypto-compose.sh
 python3 -B -m unittest discover -s scripts/affinity
 python3 - <<'PY'
@@ -30,7 +30,7 @@ cleanup() {
   docker rm -fv "$net-web" "$net-api" "$pg" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   docker image rm "$net-api" "$net-web" >/dev/null 2>&1 || true
-  rm -f "$lab"/{before,after,restored,dump,dump.sha256,finance.test,env,image.tar,api.json,web.json}
+  rm -f "$lab"/{before,after,restored,copy150,dump,dump.sha256,finance.test,env,image.tar,api.json,web.json}
   rmdir "$lab"
 }
 trap cleanup EXIT
@@ -83,7 +83,7 @@ sql fixture -f - < scripts/financial-inventory.sql > "$lab/before"
 docker exec "$pg" pg_dump -Fc -U lab -d fixture > "$lab/dump"
 sha256sum "$lab/dump" > "$lab/dump.sha256"
 restore upgraded
-for v in {139..149}; do
+for v in {139..150}; do
   migrate upgraded up 1
   test "$(sql upgraded -c 'SELECT version,dirty FROM schema_migrations')" = "$v|f"
 done
@@ -96,11 +96,42 @@ restore rollback
 test "$(sql rollback -c 'SELECT version,dirty FROM schema_migrations')" = '138|f'
 sql rollback -f - < scripts/financial-inventory.sql > "$lab/restored"
 diff -u "$lab/before" "$lab/restored"
-docker exec "$pg" createdb -U lab -T upgraded wraplink_finance_http
+# Exercise the reported baseline without rerunning migration 150.
+docker exec "$pg" pg_dump -Fc -U lab -d upgraded > "$lab/dump"
+sha256sum "$lab/dump" > "$lab/dump.sha256"
+restore current150
+test "$(sql current150 -c 'SELECT version,dirty FROM schema_migrations')" = '150|f'
+sql current150 -f - < scripts/financial-preflight.sql
+sql current150 -f - < scripts/financial-inventory.sql > "$lab/copy150"
+diff -u "$lab/after" "$lab/copy150"
+test "$(sql current150 -c "SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready")" = 0
+test "$(sql current150 -c "SELECT count(*) FROM pg_constraint WHERE NOT convalidated")" = 0
+echo 'Verified clean schema 150 restore with no migration replay'
+docker exec "$pg" createdb -U lab -T current150 wraplink_test
+docker exec "$pg" createdb -U lab -T current150 wraplink_finance_http
 (cd services/backend && CGO_ENABLED=0 go test -c -o "$lab/finance.test" ./internal/payments)
 docker cp "$lab/finance.test" "$pg:/tmp/finance.test"
 rm -f "$lab/finance.test"
 docker exec -e FINANCE_HTTP_TEST_DATABASE_URL="postgres://lab:$secret@127.0.0.1:5432/wraplink_finance_http?sslmode=disable" "$pg" /tmp/finance.test -test.v -test.run '^TestFinanceHTTP$'
+wallet_test() {
+  docker exec -e TEST_DATABASE_URL="postgres://lab:$secret@127.0.0.1:5432/wraplink_test?sslmode=disable" "$pg" /tmp/finance.test -test.v -test.run "$1"
+}
+wallet_test '^TestWalletPaymentPostgres$' | tee "$lab/restored"
+grep -q -- '--- PASS: TestWalletPaymentPostgres/concurrent' "$lab/restored"
+# Fail after payment and debit, in an independent disposable database.
+sql wraplink_test <<'SQL'
+CREATE FUNCTION lab_reject_confirmation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'lab post-debit failure' USING ERRCODE='P0001'; END $$;
+CREATE TRIGGER lab_reject BEFORE UPDATE OF status ON user_subscriptions FOR EACH ROW
+WHEN (NEW.status='confirmed') EXECUTE FUNCTION lab_reject_confirmation();
+SQL
+if wallet_test '^TestWalletPaymentPostgres$/^retry$' > "$lab/restored" 2>&1; then
+  echo 'Expected the synthetic confirmation fault to abort the transaction' >&2
+  exit 1
+fi
+grep 'SQLSTATE=P0001' "$lab/restored"
+test "$(sql wraplink_test -c "SELECT s.status,w.balance_minor,(SELECT count(*) FROM payments WHERE user_id=s.user_id),(SELECT count(*) FROM wallet_transactions WHERE user_id=s.user_id AND direction='debit') FROM user_subscriptions s JOIN wallet_accounts w ON w.user_id=s.user_id ORDER BY s.created_at DESC LIMIT 1")" = 'pending_payment|10000|0|0'
+echo 'Verified post-debit rollback'
 cat >"$lab/env" <<ENV
 APP_ENV=development
 FRONTEND_URL=http://web:3000
@@ -115,7 +146,7 @@ DNS_CONTROL_API_TOKEN=$(openssl rand -hex 48)
 WRAPLINK_CRYPTO_ENABLED=false
 WRAPLINK_PROXY_ENABLED=false
 WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED=false
-DATABASE_URL=postgres://lab:$secret@postgres:5432/upgraded?sslmode=disable
+DATABASE_URL=postgres://lab:$secret@postgres:5432/current150?sslmode=disable
 ENV
 docker run -d --name "$net-api" --network "$net" --network-alias backend --env-file "$lab/env" -v "$PWD/config/backend.yml:/etc/wraplink/backend.yml:ro" "$net-api" -config /etc/wraplink/backend.yml
 docker run -d --name "$net-web" --network "$net" --network-alias web -e BACKEND_INTERNAL_URL=http://backend:7080 "$net-web"
@@ -145,15 +176,26 @@ for (const path of ['me/subscriptions','me/payments','me/wallet?currency=IRR','m
   await res.json()
   console.log('Verified',path)
 }
+let paymentId
 for (let i=0;i<2;i++) {
   const response=await fetch(base+'me/subscriptions/00000000-0000-4000-8000-000000000092/pay-with-wallet',{
     method:'POST',headers:{Authorization:'Bearer '+accessToken,'Idempotency-Key':'rehearsal-wallet-92'}
   })
-  if (!response.ok) throw Error('Wallet payment '+response.status)
+  if (!response.ok) throw Error('Wallet attempt '+(i+1)+' HTTP '+response.status)
+  const result=await response.json()
+  const payment=result.payment
+  if (!payment?.id || payment.status!=='succeeded' || payment.amountMinor!==5400 ||
+      payment.currency!=='IRR' || payment.method!=='wallet' ||
+      result.subscriptionId!=='00000000-0000-4000-8000-000000000092' ||
+      result.subscriptionStatus!=='active' || !(Date.parse(result.expiresAt)>Date.parse(result.startsAt))) {
+    throw Error('Invalid active wallet payment response')
+  }
+  if (i && payment.id!==paymentId) throw Error('Wallet retry returned a different payment')
+  paymentId=payment.id
 }
 JS
-test "$(sql upgraded -c "SELECT balance_minor FROM wallet_accounts JOIN users ON users.id=user_id WHERE email='sample@example.invalid' AND currency='IRR'")" = 4600
-sql upgraded <<'SQL'
+test "$(sql current150 -c "SELECT balance_minor FROM wallet_accounts JOIN users ON users.id=user_id WHERE email='sample@example.invalid' AND currency='IRR'")" = 4600
+sql current150 <<'SQL'
 DO $$
 DECLARE
   customer uuid;

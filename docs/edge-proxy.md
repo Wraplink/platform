@@ -1,6 +1,6 @@
 # Edge Proxy deployment
 
-For staging, install the matching backend and apply its Proxy migrations through at least 129 before starting HTTP-capable Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
+For staging, install the matching backend and apply its Proxy migrations through 150 before starting HTTP-capable Proxy nodes. The current edge image requires reservation activation (migration 120), tunnel-bound rotating tickets (migration 121), and the shared block snapshot. Drain older edge images before enabling the new backend ticket protocol. Their finalized spool records can still be settled by a compatible edge instance with the same node ID and volume. Set `WRAPLINK_PROXY_ENABLED=true` and `WRAPLINK_NETWORK_SESSIONS_ENABLED=true` on the backend. Set `WRAPLINK_PROXY_NODE_TOKENS` to a JSON object mapping unique `proxy-` node IDs to distinct random secrets of at least 32 characters. Keep the network control key and node tokens in the deployment secret store.
 
 From the Platform root, run `bash scripts/checkout.sh` to clone or fast-forward update all service repositories, including `services/edge-proxy`. Review and select the approved Edge Proxy revision before building, or set `EDGE_PROXY_SOURCE` to an alternative checkout path. Registry-image deployments do not require a local Edge Proxy checkout. Copy `config/edge-proxy.env.example` to a private environment file for each node, fill in the secrets and resolver address, and set `EDGE_PROXY_ENV_FILE` to its path in the Compose environment. Set the following values in the node's file.
 
@@ -75,15 +75,15 @@ For a local build, check out a verified revision at `services/edge-proxy` or set
 
 If readiness fails, check backend registration, DNS policy freshness, TLS file access, and spool access. Run `docker compose --env-file .env -p "$EDGE_PROXY_PROJECT_NAME" -f compose.proxy.yml exec edge-proxy /edge-proxy healthcheck` to check liveness independently.
 
-Connect using test credentials over both TLS protocols and verify traffic against a controlled destination. Confirm live sessions, administrator disconnect, and upload and download charges. In the Proxy reservation protocol, an expired reservation that was never activated releases its hold. A finalized settlement survives restarts in the accounting volume and can be replayed idempotently. Startup also finalizes abandoned write checkpoints when their completed byte counts reached disk. A checkpoint with a pending write is evidence of an uncertain byte count. Preserve it and the corresponding hold for reconciliation.
+Connect in WrapLink from the test network for each TLS protocol separately and verify traffic against a controlled destination. Confirm live sessions, administrator disconnect, and upload and download charges. In the Proxy reservation protocol, an expired reservation that was never activated releases its hold. A finalized settlement survives restarts in the accounting volume and can be replayed idempotently. Startup also finalizes abandoned write checkpoints when their completed byte counts reached disk. A checkpoint with a pending write is evidence of an uncertain byte count. Preserve it and the corresponding hold for reconciliation.
 
 ## Enable the HTTP listener
 
-The Platform deployment leaves plaintext HTTP disabled by default. After applying Backend migrations through at least 129, use `bash scripts/deploy.sh proxy --image --http` with the approved image, or `bash scripts/deploy.sh proxy --http` to build from the approved local source. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay opts the service into both HTTP and IP authorization and waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
+The Platform deployment leaves plaintext HTTP disabled by default. After applying Backend migrations through 150, use `bash scripts/deploy.sh proxy --image --http` with the approved image, or `bash scripts/deploy.sh proxy --http` to build from the approved local source. Supply `EDGE_PROXY_HTTP_PORT` and `EDGE_PROXY_HTTP_BIND_IP` in the Compose .env. Defaults are 8080 and loopback. The overlay enables HTTP. The base service enforces IP authorization. The deploy script waits for readiness. Configure each node’s public IPv4 and matching advertised endpoint under `network.proxy-nodes` or in Admin Network. PS5 users enter the public IPv4 and HTTP port. Secure clients continue to use the hostname for TLS certificate verification. DNS-only records for TLS endpoints and a direct, source-preserving TCP path are required.
 
 To disable plaintext HTTP while keeping the new image, set `EDGE_PROXY_HTTP_ENABLED=false` in the Compose .env and run `bash scripts/deploy.sh proxy --image` (registry image) or `bash scripts/deploy.sh proxy` (local build) with the same project and volume. This recreates only Edge Proxy. The prior standalone installation and rollback commands are in the [Edge Proxy upgrade guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/new-server-setup.md).
 
-Merge Backend first, then Edge Proxy, Platform and Web. Roll out the Backend migration and API first. Roll out the supported Edge Proxy image through the opt-in Platform or standalone Compose files before advertising a public HTTP port. Proxy authorization is checked directly by Backend at each node, so an authorization applies immediately to eligible nodes without a distributed allowlist refresh. Active tickets renew at most every 20 seconds, with a five-second backend request timeout. Revoke a user's authorization in Admin Network, or issue a targeted disconnect from Online Network Sessions. Tunnels retain the existing durable usage spool and shared subscription ledger.
+Merge Backend first, then Edge Proxy, Platform and Web. Roll out the Backend migration and API first. Roll out the supported Edge Proxy image through the opt-in Platform or standalone Compose files before advertising a public HTTP port. Connect waits for the selected node to acknowledge the binding. Backend authorizes only that node and listener for the observed IP. Active tickets renew at most every 20 seconds, with a five-second backend request timeout. Revoke a user's authorization in Admin Network, or issue a targeted disconnect from Online Network Sessions. Tunnels retain the existing durable usage spool and shared subscription ledger.
 
 ## TLS certificate renewal
 
@@ -104,13 +104,13 @@ For externally managed certificates, call the approved checkout's `scripts/setup
 ## Upgrade and rollback
 
 1. Record the current image digest, backend revision, Compose project name, node ID, and accounting volume. Back up the backend database before applying migrations.
-2. Install a compatible backend, apply migrations, then update the edge image. Keep the node ID and accounting volume attached.
-3. For edge rollback, restore the previous image and configuration, then recreate the service with `bash scripts/deploy.sh proxy --image` using the same project name. Retain the compatible backend until every newer edge has stopped.
+2. Fence every proxy listener and drain active tunnels. Apply migrations, install a compatible backend, then update the edge image. Keep the node ID and accounting volume attached.
+3. For edge rollback, restore a compatible session-only image and configuration, then recreate the service with `bash scripts/deploy.sh proxy --image` using the same project name. Retain the compatible backend until every newer edge has stopped.
 4. Before backend schema rollback, stop dependent edges and reconcile outstanding settlements. Keep the accounting volume and database backup. Verify the previous schema and image together in staging.
 
 ## Full Route staging and upgrade order
 
-The Backend branch reserves migration 112 for saved network metadata. For this release, apply the matching migrations through at least 129 before installing the matching agents. Versions 120 and 121 enable activation and rotating tickets. Version 122 adds the SNI ledger binding, 123 adds the Full Route allocation binding, 124 allows unlimited Full Route to settle actual counters, and 125 records operator reconciliation evidence. Databases that applied the earlier draft numbering need a fresh staging database or a reviewed schema reconciliation.
+The Backend branch reserves migration 112 for saved network metadata. For this release, apply the matching migrations through 150 before installing the matching agents. Versions 120 and 121 enable activation and rotating tickets. Version 122 adds the SNI ledger binding, 123 adds the Full Route allocation binding, 124 allows unlimited Full Route to settle actual counters, and 125 records operator reconciliation evidence. Databases that applied the earlier draft numbering need a fresh staging database or a reviewed schema reconciliation.
 
 1. Drain legacy listeners and existing route connections. Keep all previously owned route IPs in the node's protected inventory until their conntrack state has drained. Preserve accounting volumes. Flush all legacy usage outboxes and verify that Backend accepted their final reports before enabling strict quota.
 2. Upgrade Backend and DNS Control. Start strict Edge Agents with shared allocations, a session agent token, HTTPS, the persistent usage outbox, and `WRAPLINK_ROUTE_SHARED_QUOTA=true`. Disable legacy Full Route reporting and local OUTPUT DNAT. Enable `WRAPLINK_SNI_SHARED_QUOTA=true` on any node advertising SNI.
@@ -123,7 +123,7 @@ Keep the journal and any surviving counters. After fencing the affected sender a
 
 ## Isolated release qualification
 
-The [shared quota lab](../scripts/shared-quota-lab/) runs live Backend and PostgreSQL, two Edge Proxy processes, and separate SNI and Full Route forwarding nodes. It drives all five paths against one limited subscription. The origins measure SNI and Proxy bytes and a separate, later netfilter hook measures admitted Full Route L3 bytes. The lab checks legacy outbox drain and ingress fencing before switching Backend to strict mode. It then verifies SNI and Full Route recovery after process kills, preserves an activated hold after injected counter loss, and rolls one Proxy node back to a recorded revision against the same schema and spool.
+The [shared quota lab](../scripts/shared-quota-lab/) runs live Backend and PostgreSQL, two Edge Proxy processes, and separate SNI and Full Route forwarding nodes. It drives all five paths against one limited subscription. The origins measure SNI and Proxy bytes and a separate, later netfilter hook measures admitted Full Route L3 bytes. The lab checks legacy outbox drain and ingress fencing before switching Backend to strict mode. It then verifies SNI and Full Route recovery after process kills, preserves an activated hold after injected counter loss, and verifies that the unselected Proxy node denies the same source address.
 
 Use a disposable Linux host with Docker networking and the required network namespace capabilities. Keep sibling checkouts of Backend, DNS Control, Edge Agent, Edge Proxy and Platform. Provision a dedicated local PostgreSQL database named `wraplink_combined_lab` in a test container and apply all migrations from the Backend checkout. The runner takes its loopback DSN from `WRAPLINK_LAB_DATABASE_URL` and the container name from `WRAPLINK_LAB_DB_CONTAINER`. It leaves the lab database and captures available for inspection, including the deliberate unresolved hold.
 
@@ -137,7 +137,7 @@ python3 scripts/shared-quota-lab/run.py
 docker network rm wraplink-combined-lab
 ```
 
-To exercise the Compose deployment and image rollback, set `WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE` and `WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE` to two locally available Edge Proxy images. The runner uses the Platform Compose service with loopback listeners and one accounting volume across both revisions.
+To exercise the Compose deployment, set `WRAPLINK_LAB_COMPOSE_CURRENT_IMAGE` and `WRAPLINK_LAB_COMPOSE_ROLLBACK_IMAGE` to two locally available Edge Proxy images. The legacy image is a build input only. The runner verifies node isolation without reopening a credential-capable listener.
 
 The lab's fixed address range is confined to the internal Docker network. Keep the production ingress fence and drain verification as deployment steps for the actual legacy fleet.
 
@@ -149,15 +149,19 @@ When rolling back, fence legacy ingress first. Keep a compatible Backend and the
 
 ## Central upgrade and schema rollback commands
 
-Run these from the existing central Platform checkout after approval. Keep the existing Compose project and append any overlays already used by the deployment. Supply the approved Backend and Web tags or full commits in `BACKEND_RELEASE` and `WEB_RELEASE`.
+First complete the [session-only cutover prerequisites](#session-only-cutover). Stop all Backend writers after draining, verify clean schema 149, and run these commands from the existing central Platform checkout after approval. Keep the existing Compose project and append any overlays already used by the deployment. Supply the approved Backend and Web tags or full commits in `BACKEND_RELEASE` and `WEB_RELEASE`.
 
 ```sh
+set -euo pipefail
 umask 077
+set -C
 central=(docker compose -f compose.yml -f compose.prod.yml)
 git -C services/backend rev-parse HEAD > .backend.before-proxy-http
 git -C services/web rev-parse HEAD > .web.before-proxy-http
-"${central[@]}" exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > proxy-http-before.dump
-test -s proxy-http-before.dump
+"${central[@]}" exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "${BACKUP_DIR:?Use a private encrypted backup mount}/proxy-http-before.dump"
+test -s "$BACKUP_DIR/proxy-http-before.dump"
+# Stop until a restore to an isolated PostgreSQL instance and financial checks pass.
+: "${VERIFIED_RESTORE_ID:?Record the successful restore rehearsal}"
 git -C services/backend fetch origin
 git -C services/backend switch --detach "${BACKEND_RELEASE:?Set the approved Backend release}"
 "${central[@]}" run --rm --no-deps migrate
@@ -165,7 +169,7 @@ git -C services/backend switch --detach "${BACKEND_RELEASE:?Set the approved Bac
 "${central[@]}" up -d --no-deps --build backend
 ```
 
-Confirm the migration reports version 129 or later with `dirty = false`. Check Backend readiness and enable the approved Edge Proxy release using the standalone guide or the Platform overlay above. Then update Web.
+Confirm the migration reports version 150 with `dirty = false`. Check Backend readiness and enable the approved Edge Proxy release using the standalone guide or the Platform overlay above. Then update Web.
 
 ```sh
 git -C services/web fetch origin
@@ -173,24 +177,11 @@ git -C services/web switch --detach "${WEB_RELEASE:?Set the approved Web release
 "${central[@]}" up -d --no-deps --build web
 ```
 
-For central rollback, first disable HTTP ingress on every Proxy node, restore compatible edge binaries, and verify pending spools and reconciliation with the new Backend. Keeping the additive schema and Backend in place is sufficient for an edge-only rollback. Keep the schema in place for an application rollback unless the target Backend requires a downgrade. The example below is only for a database at clean version 129 whose target Backend supports version 128. Export the CIDR list first. Migration 129’s down migration deletes the restrictions table. Review the exact starting and target versions before any other schema rollback.
-
-```sh
-set +x
-central=(docker compose -f compose.yml -f compose.prod.yml)
-git -C services/web switch --detach "$(cat .web.before-proxy-http)"
-"${central[@]}" up -d --no-deps --build web
-"${central[@]}" stop backend
-proxy_db_url=$("${central[@]}" exec -T postgres sh -c 'printf "%s" "postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB?sslmode=disable"')
-"${central[@]}" run --rm --no-deps migrate -path /migrations -database "$proxy_db_url" down 1
-unset proxy_db_url
-git -C services/backend switch --detach "$(cat .backend.before-proxy-http)"
-"${central[@]}" up -d --no-deps --build backend
-```
+For central rollback, fence all nodes and stop the affected services. Retain the accounting volumes and isolate unsent reports for reconciliation. Keep migration 150. Only deploy a tested session-only fallback that enforces the same node and protocol binding. If none exists, keep proxy ingress closed and fix forward. Do not redeploy a recorded pre-cutover image, force a version or automatically restore a database snapshot.
 
 ## Standard SOCKS5 TCP
 
-After applying Backend migrations through at least 129 and upgrading to a compatible Edge Proxy, set
+After applying Backend migrations through 150 and upgrading to a compatible Edge Proxy, set
 `EDGE_PROXY_SOCKS5_ENABLED=true` in the Compose .env and run the existing
 `bash scripts/deploy.sh proxy` command, or add `--image` for a registry image.
 The default publish port is TCP 1081. Set `EDGE_PROXY_SOCKS5_BIND_IP`
@@ -204,7 +195,7 @@ domain. Only open TCP for this listener. The
 [Edge Proxy protocol guide](https://github.com/Wraplink/edge-proxy/blob/main/docs/standard-proxy-compatibility.md)
 covers authentication, rollback and the physical PS5 acceptance checklist.
 
-## Enable SOCKS5 UDP after applying migrations through 129
+## Enable SOCKS5 UDP after applying migrations through 150
 
 Set these variables in the Compose .env using the actual client-reachable
 address and host bind address. Persist the settings across upgrades.
@@ -262,30 +253,51 @@ relay and UDP framing are excluded from these counters.
 
 ### Proxy security policy
 
-Apply Backend migrations through at least 129. Manage Proxy destination CIDRs under **Admin → Domain resolution policies → Proxy destination restrictions**. These restrictions take precedence over numeric gaming allowlists. A shared IP can serve multiple domains. Use a CIDR restriction when the entire address must be inaccessible. Edge Proxy never uses reverse DNS as domain identity.
+Apply Backend migrations through 150. Manage Proxy destination CIDRs under **Admin → Domain resolution policies → Proxy destination restrictions**. These restrictions take precedence over numeric gaming allowlists. A shared IP can serve multiple domains. Use a CIDR restriction when the entire address must be inaccessible. Edge Proxy never uses reverse DNS as domain identity.
 
-The plaintext SOCKS5 listener defaults to IP authorization. Plaintext passwords require explicit `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED=true`. TLS SOCKS5 credentials continue to work. UDP is disabled by default. When enabled, clients must declare a stable public UDP source port and send datagrams from the TCP peer IP and that port. Clients that send wildcard source ports cannot use this mode. Standard SOCKS5 UDP carries no packet authentication.
+All listeners require an active IP session on this node. UDP is disabled by default. When enabled, clients must declare a stable public UDP source port and send datagrams from the TCP peer IP and that port. Clients that send wildcard source ports cannot use this mode. Standard SOCKS5 UDP carries no packet authentication.
 
 Deployment rejects configured HTTP, SOCKS5 and UDP enablement values other than `true` and `false`. An omitted value inherits the existing container setting. Once a healthy policy refresh completes, active destinations are rechecked within one second. If all policy refreshes fail, the last snapshot expires after five minutes and affected connections close within a further second.
 
 See the [CONNECT diagnostics and Canadian rollout guide](proxy-connect.md) for reproduction, verification and rollback.
 
-## Upgrade V2Ray and Xray profiles
+## Session-only cutover
 
-1. Record the current web and proxy revisions, image tags, Compose project and listener settings. Check for an existing HTTP credential override in the host environment before upgrading. No new database migrations are required for these changes.
-2. Keep the existing public IPv4, ports, IP authorization and TLS hostname. Prefer HTTPS CONNECT or TLS SOCKS5 for passwords. Both plaintext password switches default to false. Only on a trusted network where exposed credentials are acceptable, explicitly set `EDGE_PROXY_HTTP_CREDENTIALS_ENABLED=true` or `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED=true` for the required listener. On HTTP, an IP-only listener rejects a supplied Basic header with 403. Password-enabled listeners issue a Basic challenge with 407 on failure.
-3. For an existing HTTP node, drain sessions on one node at a time and run `bash scripts/deploy.sh proxy --image --http` with the approved edge image and updated Platform checkout. Omit `--image` for a source build. Preserve the accounting spool. Check readiness and the PS5 IP path before continuing. TLS-only installations can keep their existing listeners.
-4. Deploy the approved web build. Recopy profiles as custom JSON. For IP authorization, connect from the same public IP first and choose the IP button. For password access use the issued proxy username and secret. Do not rotate existing credentials unless necessary. Clear the clipboard after import.
-5. Check paid and limited accounts, invalid passwords from an authorized IP, session closure, policy blocks and settled byte counts. If needed, revert the web build and proxy revision and restore the original environment. To disable plaintext passwords alone, set both switches to false and recreate the proxy with the same overlays.
+The base Compose service sets `EDGE_PROXY_IP_AUTH_ENABLED=true` for all listeners. Direct binary startup defaults to true and rejects false. Remove `EDGE_PROXY_DEV_USERNAME`, `EDGE_PROXY_DEV_PASSWORD`, `EDGE_PROXY_HTTP_CREDENTIALS_ENABLED` and `EDGE_PROXY_SOCKS5_CREDENTIALS_ENABLED` from both host and node environment files. Keep `EDGE_PROXY_AUTH_TOKEN`, `EDGE_PROXY_NETWORK_CONTROL_KEY` and certificate settings. Plain listener overlays only enable their transports.
+
+Start with clean schema 149. A previous development build of 150 may lack the protocol binding. Check for both `proxy_credentials.proxy_protocol` and the validated `proxy_active_session_only` constraint with a protocol restriction before opening traffic. Stop if either is missing. Do not force the migration version. Verify a backup restore on the target PostgreSQL image and compare settled usage and order totals before cutover. Keep the same Compose project name to reuse the accounting volume.
+
+1. Back up PostgreSQL and record image digests. Block ingress on every proxy port and drain active tunnels. Preserve node IDs, distinct node tokens, control keys, certificates and spool volumes.
+2. Apply migration 150, then upgrade every Backend. This retires all old grants and requires fresh registrations. Do not route traffic to an old backend. Updated nodes and backends reject the old registration and authentication formats.
+3. Upgrade all proxies and this Compose configuration. Remove old password flags and development logins from host environments. Preserve source IP through firewalls and load balancers. Check TLS, registration, command polling and settlement replay.
+4. Upgrade Web. Select a node and protocol and press Connect before importing the new V2Ray JSON or QR. Configure PS5 with HTTP host and port only. For SOCKS5 select no authentication and remote DNS. A change of public IP, address family, node or protocol requires reconnecting. Disconnect before changing listeners. Only the selected listener accepts the grant.
+5. Test disconnected denial, active traffic, wrong node, old credentials, revocation and settled usage before admitting traffic. On failure close ingress and restore a compatible session-only stack. If reverting the schema, stop all services first and keep proxy traffic blocked until session enforcement is restored.
+
+The first active account to acquire the public address owns all traffic from that address on the selected node. A competing claim receives CLIENT_IP_IN_USE. Every device behind that NAT can use the grant and consume the owner's quota. Avoid shared networks where this is unacceptable. The backend cannot identify individual people behind CGNAT.
+
+New traffic requires online authorization. Edge acknowledgment confirms the binding was received, not client reachability. Renewal checks run within 20 seconds with a five-second request timeout and a hard 60-second lease cap. Disconnect, plan suspension or exhaustion prevent renewal. Existing sockets cannot migrate between nodes.
 
 ### Isolated core regression
+
+Run `TEST_CURL=1 bash platform/scripts/proxy-lifecycle/run.sh` for verified TLS to a local HTTPS origin with simulated IPv4 and IPv6 peers. Each HTTP, HTTPS and SOCKS5 proxy must deny before Connect and after Disconnect. During Connect only the selected listener may pass. The Edge sends its listener identifier with each internal authorization. Update Backend and Edge together behind closed ingress.
 
 With sibling web, backend, platform and edge-proxy checkouts, run
 `TEST_PROXY_CORES=1 bash platform/scripts/proxy-lifecycle/run.sh` from their parent.
 Use Go 1.26, Docker, Python 3, OpenSSL, Node 24, xray and v2ray on PATH.
-Tested with Xray 26.11.9 and V2Ray 5.53.0. The lab uses a disposable PostgreSQL
+The lab uses a disposable PostgreSQL
 database, a simulated peer IP and a TCP echo origin. It changes the local inbound
 port and adds a temporary trust anchor for TLS. It checks manual and generated
-JSON separately, including special characters in a 43-byte fixture secret,
-and reconciles password and IP usage. Run without the flag for the concurrency,
+JSON separately and reconciles session usage. Run without the flag for the concurrency,
 renewal and disconnect suite.
+
+Run `TEST_DASHBOARD=1 bash platform/scripts/proxy-lifecycle/run.sh` with Web
+dependencies and Playwright Chromium installed for the login and Connect test.
+The browser uses real authentication and entitlement handlers alongside fixture
+data for unrelated dashboard services. The lab substitutes peer addresses on
+loopback and checks HTTP CONNECT and SOCKS5 echo traffic, credential rejection,
+disconnect timing and settled bytes. Verify public routing separately.
+
+The dashboard defaults to V2Ray JSON with a servers array. For Xray 26.12.22
+and clients requiring flat outbound settings, enable the Xray toggle before
+copying the configuration or opening the QR guide. Both formats omit proxy
+credentials. The core lab was tested with V2Fly 5.53.0 and Xray 26.12.22.

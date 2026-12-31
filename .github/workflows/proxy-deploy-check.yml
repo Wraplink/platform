@@ -73,6 +73,7 @@ jobs:
           EDGE_PROXY_TLS_DIR: /tmp/wraplink-test-tls
         run: |
           docker compose -f compose.proxy.yml config --quiet
+          docker compose -f compose.proxy.yml config --format json | jq -e '.services["edge-proxy"].environment.EDGE_PROXY_IP_AUTH_ENABLED == "true"'
           EDGE_PROXY_SOCKS5_UDP_ADVERTISE=127.0.0.1 docker compose -f compose.proxy.yml -f compose.proxy-socks5.yml -f compose.proxy-socks5-udp.yml -f compose.proxy-http.yml config --quiet
           docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --quiet
           docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -e '
@@ -80,10 +81,7 @@ jobs:
             $proxy.environment.EDGE_PROXY_TLS_BUNDLE_FILE == "/run/proxy-tls/tls.pem"
             and ($proxy.ports | map(.target) | sort) == [1080, 8080, 8443]'
           test "$(docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -r '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_ENABLED')" = true
-          for setting in false true; do
-            EDGE_PROXY_HTTP_CREDENTIALS_ENABLED=$setting docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json |
-              jq -e --arg value "$setting" '.services["edge-proxy"].environment.EDGE_PROXY_HTTP_CREDENTIALS_ENABLED == $value'
-          done
+          docker compose -f compose.proxy.yml -f compose.proxy-http.yml config --format json | jq -e '.services["edge-proxy"].environment.EDGE_PROXY_IP_AUTH_ENABLED == "true"'
       - name: Validate the SNI accounting override
         env:
           DNS_CONTROL_API_URL: https://dns.example.invalid
@@ -109,13 +107,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: 76508291c7d3e088645ab4bba2a8f52d89a10033
+          ref: d010477e2687b4939915f83bdd69317f2a707a7e
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: b0483a0bc80b167a9223ea78ca9fe0ca8410f2bf
+          ref: e67e42715e512a3af9fcd6e302eca5b4b3d3c3f2
           path: edge-proxy
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -126,6 +124,7 @@ jobs:
         run: |
           ulimit -n 4096
           bash platform/scripts/proxy-lifecycle/run.sh
+          TEST_CURL=1 bash platform/scripts/proxy-lifecycle/run.sh
           TEST_PARTIAL_DNS=1 TEST_EDGE_SKEW_MS=84.655 GOFLAGS=-race bash platform/scripts/proxy-lifecycle/run.sh
           TEST_EDGE_SKEW_MS=-84.655 bash platform/scripts/proxy-lifecycle/run.sh
       - name: Verify all 28 offset and reporting delay combinations
@@ -146,7 +145,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: 76508291c7d3e088645ab4bba2a8f52d89a10033
+          ref: d010477e2687b4939915f83bdd69317f2a707a7e
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -164,7 +163,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: b0483a0bc80b167a9223ea78ca9fe0ca8410f2bf
+          ref: e67e42715e512a3af9fcd6e302eca5b4b3d3c3f2
           fetch-depth: 0
           path: edge-proxy
           persist-credentials: false

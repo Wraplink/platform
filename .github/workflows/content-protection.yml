@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/backend
-          ref: 3a096f3383cc1c328defe3aca4905e1bff6c8c6f
+          ref: ee0d942c61699eecf9e6ad2df9e250bbfc3824ff
           path: backend
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Wraplink/edge-proxy
-          ref: 5b173e00809b922aa82b1f8b4fb0ab8e62472344
+          ref: 4ab7bc93ae4a4575da828526f8f6a4fd526e1a62
           path: edge-proxy
           persist-credentials: false
       - uses: actions/checkout@v4

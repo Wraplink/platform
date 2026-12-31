@@ -15,7 +15,7 @@ usage() {
 Usage: WRAPLINK_DISCARD_LAB=YES WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPROVED=YES \
   bash scripts/rehearse-financial-database.sh BACKEND_CHECKOUT SANITIZED_CUSTOM_DUMP EXPECTED_SHA256 NEW_EVIDENCE_DIR
 Uses local Docker, starts a fresh PostgreSQL 17 container on an internal network
-with no published ports, migrates through 149, checks historical rows, restores
+with no published ports, migrates through 150, checks historical rows, restores
 both old and upgraded dumps into new databases, and removes its containers/network.
 Requires an independently reviewed sanitized backup and a main checkout. Output
 is private; upgraded.dump is sanitized data and must be protected. Set WRAPLINK_APP_TEST=YES for offline application smoke tests. Never contacts a payment provider, or accepts production DB URLs.
@@ -43,9 +43,9 @@ git -C "$backend" diff --quiet
 git -C "$backend" diff --cached --quiet
 git -C "$backend" diff --quiet HEAD -- migrations scripts
 [[ -z $(git -C "$backend" ls-files --others --exclude-standard -- migrations scripts) ]]
-bash "$backend/scripts/check-edge-release.sh"
-[[ -s "$backend/migrations/000149_edge_affinity.up.sql" ]]
-[[ $(printf '%s\n' "$backend"/migrations/*.up.sql | sort | tail -n1) == "$backend/migrations/000149_edge_affinity.up.sql" ]]
+bash "$here/check-financial-release.sh" "$backend"
+[[ -s "$backend/migrations/000150_proxy_session_only.up.sql" ]]
+[[ $(printf '%s\n' "$backend"/migrations/*.up.sql | sort | tail -n1) == "$backend/migrations/000150_proxy_session_only.up.sql" ]]
 # Refuse to run on a Docker daemon presently hosting the production Compose project.
 [[ -z $(docker ps -q --filter label=com.docker.compose.project=wraplink) ]] || {
   echo 'STOP: a running WrapLink project exists on this Docker daemon; use a separate lab.' >&2; exit 1;
@@ -126,7 +126,7 @@ step=baseline
 restore baseline "$dump" > "$out/initial-restore.log" 2>&1
 printf 'initial_restore\t%s\n' "$(( $(date +%s%3N)-start ))" > "$out/timings.tsv"
 initial=$(version baseline)
-[[ $initial =~ ^(138|139|14[0-9])\|false$ ]] || {
+[[ $initial =~ ^(138|139|14[0-9]|150)\|false$ ]] || {
   echo 'STOP: dirty, unknown, or out-of-scope schema version; inventory earlier migrations and review separately.' >&2; exit 1;
 }
 v=${initial%|false}
@@ -134,7 +134,7 @@ printf '%s\n' "$initial" > "$out/schema.before"
 # Detect draft numbering errors and missing chained schema objects. Keep all feature gates off.
 for spec in '139:factory_reset_audit' '140:financial_settings' '141:financial_tax' \
             '142:financial_attempt' '144:financial_quote' '145:financial_settlement' \
-            '146:financial_reservation' '147:financial_preference' '148:crypto_settings' '149:network_edge_affinity'; do
+            '146:financial_reservation' '147:financial_preference' '148:crypto_settings' '149:network_edge_affinity' '150:proxy_pending_node_idx'; do
   number=${spec%%:*}; object=${spec#*:}
   exists=$(sql baseline -c "SELECT to_regclass('public.$object') IS NOT NULL")
   if ((v >= number)); then [[ $exists == t ]]; else [[ $exists == f ]]; fi || {
@@ -172,6 +172,9 @@ integrity() {
 platform=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 test -s "$platform/scripts/financial-inventory.sql"
 test -s "$platform/scripts/financial-preflight.sql"
+if ((v >= 147)); then
+  sql baseline < "$platform/scripts/financial-preflight.sql" > "$out/source-preflight.txt"
+fi
 columns baseline > "$out/original.columns"
 test -s "$out/original.columns"
 fingerprint baseline "$out/original.columns" > "$out/before.rows"
@@ -209,7 +212,7 @@ for file in "$backend"/migrations/*.up.sql; do
     diff -u "$out/144-before-down.rows" "$out/144-after-replay.rows" > "$out/144-replay.diff"
   fi
 done
-[[ $(version baseline) == '149|false' ]]
+[[ $(version baseline) == '150|false' ]]
 step=integrity
 version baseline > "$out/schema.after"
 sql baseline < "$platform/scripts/financial-preflight.sql" > "$out/financial-preflight.txt"
@@ -238,7 +241,7 @@ diff -u "$out/before.indexes" "$out/rollback.indexes" > "$out/rollback-indexes.d
 start=$(date +%s%3N)
 restore upgraded_copy "$out/upgraded.dump" > "$out/upgraded-restore.log" 2>&1
 printf 'upgraded_restore\t%s\n' "$(( $(date +%s%3N)-start ))" >> "$out/timings.tsv"
-[[ $(version upgraded_copy) == '149|false' ]]
+[[ $(version upgraded_copy) == '150|false' ]]
 fingerprint upgraded_copy "$out/upgraded.columns" > "$out/upgraded-restored.rows"
 diff -u "$out/upgraded.rows" "$out/upgraded-restored.rows" > "$out/upgraded-restore.diff"
 integrity upgraded_copy upgraded-restored
@@ -251,11 +254,17 @@ if [[ ${WRAPLINK_APP_TEST:-NO} == YES ]]; then
   create_db previous_on_upgraded
   restore previous_on_upgraded "$out/upgraded.dump" > "$out/app-restore.log" 2>&1
   apps=FAIL
+  for copy in upgraded_copy previous_on_upgraded; do
+    sql "$copy" < "$platform/scripts/financial-preflight.sql" > "$out/$copy-before-app.txt"
+  done
   bash "$here/financial-app-test.sh" "$net" "$tmp/pg.env" "$out"
-  [[ $(version rollback_copy) == "$initial" && $(version upgraded_copy) == '149|false' ]]
+  [[ $(version rollback_copy) == "$initial" && $(version upgraded_copy) == '150|false' ]]
   sql upgraded_copy < "$platform/scripts/financial-preflight.sql" > "$out/app-preflight.txt"
-  [[ $(version previous_on_upgraded) == "149|false" ]]
+  [[ $(version previous_on_upgraded) == "150|false" ]]
   sql previous_on_upgraded < "$platform/scripts/financial-preflight.sql" > "$out/app-rollback-preflight.txt"
+  if ((v >= 147)); then
+    sql rollback_copy < "$platform/scripts/financial-preflight.sql" > "$out/app-original-preflight.txt"
+  fi
   for copy in rollback_copy upgraded_copy previous_on_upgraded; do
     [[ $(sql "$copy" -c "SELECT enabled FROM payment_method_settings WHERE method='crypto'") == f ]]
   done

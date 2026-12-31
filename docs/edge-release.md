@@ -14,8 +14,8 @@ Use the [secure financial rehearsal toolkit](financial-rehearsal.md) and [financ
 
 1. **Before any production upgrade**, complete sections 4–6 of the rehearsal. Inventory the live baseline under read-only authorization, verify a restricted off-host backup, restore a sanitized copy in isolation, then capture per-version timings, locks, row-level financial comparisons and old-image compatibility. The synthetic checks in the [affinity lab](edge-acceptance.md) cannot satisfy this gate. Stop for a dirty ledger, unknown draft, missing backup or unexplained differences.
 2. **Finance-only maintenance** uses sections 7–9 of the rehearsal. Keep the existing fleet in service after verifying compatibility. Do not run the fleet commands below or enable either feature.
-3. **Combined maintenance** uses the same write freeze, verified overlays, payment checks and single explicit migration in section 7. Stop after Backend health and payment-method verification, before the Web start. Preserve the rehearsal shell and its Compose array. In separate shells, upgrade drained agents one at a time, then DNS controllers using the fleet commands below. Confirm policy, lease, quota and journal convergence. Return to section 7 for the prebuilt Web start and complete its reconciliation gates. Do not run the central deployment helpers or a second migrator.
-4. **Fleet-only maintenance** on a previously verified, clean version 149 skips central migration entirely. If Backend and Web already match the approved images, leave them running. Otherwise use the approved prebuilt image procedure with dependencies disabled. Verify both disabled settings before and after.
+3. **Combined maintenance** uses the same write freeze, verified overlays, payment checks and clean 150 no-migration gate in section 7. Stop after Backend health and payment-method verification, before the Web start. Preserve the rehearsal shell and its Compose array. In separate shells, upgrade drained agents one at a time, then DNS controllers using the fleet commands below. Confirm policy, lease, quota and journal convergence. Return to section 7 for the prebuilt Web start and complete its reconciliation gates. Do not run the central deployment helpers or a second migrator.
+4. **Fleet-only maintenance** on a previously verified, clean version 150 skips central migration entirely. If Backend and Web already match the approved images, leave them running. Otherwise use the approved prebuilt image procedure with dependencies disabled. Verify both disabled settings before and after.
 
 For combined rollback retain the schema, payment records, audit logs, usage journals and reservations. Use the rehearsal’s saved central images and section 8 compatibility checks for Web and Backend, inserting controller and agent rollback between them in that order. Do not mix backup tags from different releases. A production restore or separate activation requires new approval.
 
@@ -64,7 +64,7 @@ Use a unique RELEASE_ID per release and host. Never overwrite a previous recover
 # Central host, after backup and restore verification
 save_image backend "${central[@]}"
 save_image web "${central[@]}"
-bash services/backend/scripts/check-edge-release.sh
+bash scripts/check-financial-release.sh services/backend
 echo 'SELECT version,dirty FROM schema_migrations;' | db
 # Stop and compare that result with the signed-off baseline before continuing.
 ```
@@ -72,7 +72,7 @@ echo 'SELECT version,dirty FROM schema_migrations;' | db
 ```bash
 # Isolated rehearsal only. Do not combine this helper with an explicit migration.
 bash scripts/deploy.sh prod --backend-only
-test "$(echo "SELECT version,dirty,edge_settings->>'enabled' FROM schema_migrations CROSS JOIN network_domain_policy_revision;" | db)" = '149|f|false'
+test "$(echo "SELECT version,dirty,edge_settings->>'enabled' FROM schema_migrations CROSS JOIN network_domain_policy_revision;" | db)" = '150|f|false'
 test "$(echo "SELECT count(*)=1 AND bool_and(policy->'Enabled'='false'::jsonb) FROM crypto_settings;" | db)" = t
 "${central[@]}" ps backend
 ```
@@ -160,4 +160,4 @@ rollback_image backend "${central[@]}"
 echo 'SELECT version,dirty FROM schema_migrations;' | db
 ```
 
-Keep 149 installed for application rollback. Verify compatibility with the finance version actually running. Never rewind active payment, usage or reservation data. A schema downgrade deletes affinity audit and binding history. Use the [restore rehearsal](edge-acceptance.md) only on a separate database. Obtain explicit database recovery approval for any live cutover.
+Keep 150 installed for application rollback. Verify compatibility with the finance version actually running. Never rewind active payment, usage or reservation data. A schema downgrade deletes affinity audit and binding history. Use the [restore rehearsal](edge-acceptance.md) only on a separate database. Obtain explicit database recovery approval for any live cutover.

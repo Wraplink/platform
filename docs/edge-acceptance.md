@@ -15,7 +15,7 @@ set -euo pipefail
 umask 077
 : "${BACKUP_DIR:?}" "${DEPLOYED_BACKEND:?}" "${RELEASE_BACKEND:?}"
 cd "$RELEASE_BACKEND"
-bash scripts/check-edge-release.sh
+bash "${RELEASE_PLATFORM:?reviewed Platform checkout}/scripts/check-financial-release.sh" "$RELEASE_BACKEND"
 (cd "$DEPLOYED_BACKEND"; sha256sum migrations/*.sql) > "$BACKUP_DIR/deployed.sha256"
 sha256sum --quiet -c "$BACKUP_DIR/deployed.sha256"
 export PGSERVICE=affinity_sanitized_source
@@ -36,11 +36,11 @@ Stop on dirty state, an unexpected version, missing Factory Reset at 139, mismat
 ```bash
 : "${RESTORE_URL:?isolated restore only}"
 psql -X "$RESTORE_URL" -c 'select current_database(),inet_server_addr(),version,dirty from schema_migrations'
-migrate -path migrations -database "$RESTORE_URL" up
+test "$(psql -XAt "$RESTORE_URL" -c 'SELECT version,dirty FROM schema_migrations')" = "150|f"
 psql -X "$RESTORE_URL" -c "SELECT version,dirty,edge_settings->>'enabled' FROM schema_migrations CROSS JOIN network_domain_policy_revision"
 ```
 
-Expect 149, false, false for the first upgrade. For rollback rehearsal on a disposable synthetic fixture only, run `migrate -path migrations -database "$RESTORE_URL" down 1`, verify 148 clean, then repeat up. Financial down migrations can refuse to discard audited or settled data. Never force the ledger. On a production incident disable affinity, wait for all snapshots and DNS TTLs, revert applications in the [runbook order](edge-affinity.md#rollback) and retain schema and volumes. For disaster recovery restore into a separate cluster, reconcile payments, holds, usage and WAL to an approved point, validate, and obtain separate cutover approval. Never overwrite a live ledger with this dump.
+Expect clean 150 and both activation flags false. On a 150 restore skip migration and verify session-only proxy binding. Rehearse rollback by independent restore and compatible images only.
 
 ## Approved clients only
 See [release checklist and automated scenarios](edge-release.md) for the acceptance runner, monitoring limits and rollback commands.
@@ -76,7 +76,7 @@ SQL
 
 - Sign into Google and YouTube with test accounts. Start two streams, seek and change resolution. Compare actual video requests, agent ingress and origin egress. Verify unrelated normal, blocked, explicit IP and Full Route rules separately against their own policy.
 - On the test console sign into PSN and EA FC, check NAT, matchmaking, voice and a full private match. Correlate per-flow TCP and UDP bytes at both ends. DNS over UDP alone says nothing about game UDP. For a controlled UDP echo service routed by the test policy run the following from the client. Repeat with the IPv6 address. Require an exact echo and the expected source at the server.
-- For Proxy use 0600 curl config files containing the approved proxy URL and test credentials for HTTP, HTTPS and socks5h respectively. Include the correct CA. The controlled HTTPS endpoint must report the expected egress IP. Repeat with revoked credentials and require denial. Verify no proxy bypass. Proxy egress can differ from SNI.
+- For Proxy use HTTP, HTTPS and socks5h URLs without user information. Confirm denial before Connect, then select the node and wait for Connected from the same public IP. Include the correct CA. The controlled HTTPS endpoint must report the expected egress IP. Disconnect and require denial, including with obsolete credentials. Verify no proxy bypass. Proxy egress can differ from SNI.
 - From each agent query the configured upstream directly and test both egress families. Compare the ISP recursive cache only for names that resolver is authorized to see. A public resolver may legitimately return origin addresses. Never send private names to it.
 
 ```bash
