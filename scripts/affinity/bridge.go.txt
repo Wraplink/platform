@@ -62,7 +62,15 @@ func TestAffinityBridge(t *testing.T) {
 	defer db.Exec(context.Background(), "UPDATE network_domain_policy_revision SET revision=revision+1,edge_settings=$1 WHERE singleton", original)
 	exec(`UPDATE network_domain_policy_revision SET revision=revision+1,edge_settings=jsonb_set(edge_settings,'{enabled}','true') WHERE singleton`)
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v1/internal/network/edge-selection", h.SelectEdge)
+	mux.HandleFunc("POST /api/v1/internal/network/edge-selection", func(w http.ResponseWriter, r *http.Request) {
+		// Reproduce a reconciliation cycle between snapshot fetch and selection.
+		if err := ExpireAllocations(r.Context(), db); err != nil {
+			t.Errorf("allocation maintenance: %v", err)
+			http.Error(w, "lab maintenance failed", 500)
+			return
+		}
+		h.SelectEdge(w, r)
+	})
 	mux.HandleFunc("GET /api/v1/internal/network/domains", h.SnapshotPolicies)
 	server := httptest.NewServer(mux)
 	defer server.Close()

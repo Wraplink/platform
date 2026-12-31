@@ -137,6 +137,30 @@ SELECT conrelid::regclass::text,conname,pg_get_constraintdef(oid),convalidated
 UNION ALL SELECT tablename,indexname,indexdef,true FROM pg_indexes WHERE schemaname='public'
 ORDER BY 1,2,3
 """
+# Migration 150 adds security-sensitive executable definitions that the column
+# and constraint/index comparison alone cannot establish. The comparison is
+# against the pinned migrations restored on the same PostgreSQL major.
+PROXY_DEFINITIONS = """
+SELECT 'view',c.relname::text,pg_get_viewdef(c.oid)
+FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='v'
+ AND c.relname IN ('active_proxy_ip_authorizations','ready_proxy_ip_nodes')
+UNION ALL
+SELECT 'function',p.proname::text,pg_get_functiondef(p.oid)
+FROM pg_proc p WHERE p.oid=to_regprocedure('public.enforce_proxy_binding()')
+UNION ALL
+SELECT 'trigger',t.tgname::text,pg_get_triggerdef(t.oid)||':'||t.tgenabled::text
+FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.proxy_tunnel_tickets')
+ AND t.tgname='proxy_binding'
+UNION ALL
+SELECT 'function',p.proname::text,pg_get_functiondef(p.oid)
+FROM pg_proc p WHERE p.oid=to_regprocedure('public.bump_effective_route_revision()')
+UNION ALL
+SELECT 'trigger',t.tgname::text,pg_get_triggerdef(t.oid)||':'||t.tgenabled::text
+FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.network_route_assignments')
+ AND NOT t.tgisinternal
+ORDER BY 1,2
+"""
+
 # The salt lives only in the isolated raw cluster. Never copy source DDL.
 MASK = """
 CREATE SCHEMA scrub;
@@ -330,7 +354,7 @@ def main():
         require(re.search(rb'Dumped from database version: 17[. ]',toc), 'PostgreSQL 17 required')
         restore('raw',args.archive)
         version = sql('raw','SELECT version,dirty FROM schema_migrations')
-        require(re.fullmatch(r'(13[89]|14[0-9]|150)\|f',version),'Dirty or unsupported schema')
+        require(re.fullmatch(r'(13[89]|14[0-9]|150|151)\|f',version),'Dirty or unsupported schema')
         v = int(version.split('|')[0])
         stage = 'trusted schema reconstruction'
         # Run migrate on loopback only. No raw database credentials or host mounts.
@@ -351,6 +375,8 @@ def main():
             sql('raw', Path(__file__).with_name('financial-preflight.sql').read_text())
         else:
             require(sql('raw',"SELECT enabled FROM payment_method_settings WHERE method='crypto'")=='f','Crypto enabled')
+        if v >= 150:
+            compare(sql('raw', PROXY_DEFINITIONS), sql('clean', PROXY_DEFINITIONS))
         project(sql,docker,pg,report)
         stage = 'constraint validation'
         tmp = out/'quarantine.partial'
@@ -358,6 +384,9 @@ def main():
             docker('exec',pg,'pg_dump','-Fc','--no-owner','--no-acl','-U','postgres','clean',stdout=f)
         restore('verify',tmp)
         compare(sql('verify',RULES),sql('clean',RULES))
+        if v >= 150:
+            compare(sql('verify', PROXY_DEFINITIONS), sql('clean', PROXY_DEFINITIONS))
+            sql('verify', Path(__file__).with_name('financial-preflight.sql').read_text())
         for t, count in report.items():
             require(int(sql('verify',f'SELECT count(*) FROM {t}'))==count,'Restored count mismatch')
         (out/'projection.json').write_text(json.dumps(dict(version=v,rows=report),indent=2)+'\n')

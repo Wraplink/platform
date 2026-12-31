@@ -107,6 +107,17 @@ diff -u "$lab/after" "$lab/copy150"
 test "$(sql current150 -c "SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready")" = 0
 test "$(sql current150 -c "SELECT count(*) FROM pg_constraint WHERE NOT convalidated")" = 0
 echo 'Verified clean schema 150 restore with no migration replay'
+if [[ -f services/backend/migrations/000151_route_policy_revision.up.sql ]]; then
+  for direction in up down up; do
+    migrate current150 "$direction" 1
+    expected=151
+    if [[ $direction == down ]]; then expected=150; fi
+    test "$(sql current150 -c 'SELECT version,dirty FROM schema_migrations')" = "$expected|f"
+    sql current150 -f - < scripts/financial-preflight.sql
+  done
+  sql current150 -f - < scripts/financial-inventory.sql > "$lab/copy150"
+  diff -u "$lab/after" "$lab/copy150"
+fi
 docker exec "$pg" createdb -U lab -T current150 wraplink_test
 docker exec "$pg" createdb -U lab -T current150 wraplink_finance_http
 (cd services/backend && CGO_ENABLED=0 go test -c -o "$lab/finance.test" ./internal/payments)

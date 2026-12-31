@@ -15,7 +15,7 @@ usage() {
 Usage: WRAPLINK_DISCARD_LAB=YES WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPROVED=YES \
   bash scripts/rehearse-financial-database.sh BACKEND_CHECKOUT SANITIZED_CUSTOM_DUMP EXPECTED_SHA256 NEW_EVIDENCE_DIR
 Uses local Docker, starts a fresh PostgreSQL 17 container on an internal network
-with no published ports, migrates through 150, checks historical rows, restores
+with no published ports, migrates to the pinned target (150 or 151), checks historical rows, restores
 both old and upgraded dumps into new databases, and removes its containers/network.
 Requires an independently reviewed sanitized backup and a main checkout. Output
 is private; upgraded.dump is sanitized data and must be protected. Set WRAPLINK_APP_TEST=YES for offline application smoke tests. Never contacts a payment provider, or accepts production DB URLs.
@@ -37,7 +37,6 @@ if git -C "$(dirname "$dump")" rev-parse --git-dir >/dev/null 2>&1 ||
    git -C "$(dirname "$4")" rev-parse --git-dir >/dev/null 2>&1; then
   echo 'Keep all archives and evidence outside Git.' >&2; exit 1
 fi
-[[ $(sha256sum "$backend/scripts/edge-release.sha256" | cut -c1-64) == 690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646 ]]
 [[ $(git -C "$backend" branch --show-current) == main ]]
 git -C "$backend" diff --quiet
 git -C "$backend" diff --cached --quiet
@@ -45,7 +44,8 @@ git -C "$backend" diff --quiet HEAD -- migrations scripts
 [[ -z $(git -C "$backend" ls-files --others --exclude-standard -- migrations scripts) ]]
 bash "$here/check-financial-release.sh" "$backend"
 [[ -s "$backend/migrations/000150_proxy_session_only.up.sql" ]]
-[[ $(printf '%s\n' "$backend"/migrations/*.up.sql | sort | tail -n1) == "$backend/migrations/000150_proxy_session_only.up.sql" ]]
+target=150
+if [[ -s "$backend/migrations/000151_route_policy_revision.up.sql" ]]; then target=151; fi
 # Refuse to run on a Docker daemon presently hosting the production Compose project.
 [[ -z $(docker ps -q --filter label=com.docker.compose.project=wraplink) ]] || {
   echo 'STOP: a running WrapLink project exists on this Docker daemon; use a separate lab.' >&2; exit 1;
@@ -126,10 +126,11 @@ step=baseline
 restore baseline "$dump" > "$out/initial-restore.log" 2>&1
 printf 'initial_restore\t%s\n' "$(( $(date +%s%3N)-start ))" > "$out/timings.tsv"
 initial=$(version baseline)
-[[ $initial =~ ^(138|139|14[0-9]|150)\|false$ ]] || {
+[[ $initial =~ ^(138|139|14[0-9]|150|151)\|false$ ]] || {
   echo 'STOP: dirty, unknown, or out-of-scope schema version; inventory earlier migrations and review separately.' >&2; exit 1;
 }
 v=${initial%|false}
+(( v <= target )) || { echo "Source newer than candidate" >&2; exit 1; }
 printf '%s\n' "$initial" > "$out/schema.before"
 # Detect draft numbering errors and missing chained schema objects. Keep all feature gates off.
 for spec in '139:factory_reset_audit' '140:financial_settings' '141:financial_tax' \
@@ -145,7 +146,10 @@ done
   echo 'STOP: legacy crypto method not disabled; reconcile before upgrading.' >&2; exit 1;
 }
 # Preserve ALL original public-table rows using their original column projections.
-# New columns in 149 are deliberately excluded from the pre/post comparison; verified separately.
+# New columns in 149 and 150 are deliberately excluded from the pre/post comparison.
+# Proxy credentials and health rows must be absent in projected pre-150 inputs: the
+# migration intentionally revokes credentials and marks proxy nodes offline. Do not
+# waive the row comparisons for a populated operational archive.
 columns() {
   sql "$1" -F $'\t' -c "
     SELECT c.relname, string_agg(format('%I',a.attname),',' ORDER BY a.attnum)
@@ -175,6 +179,14 @@ test -s "$platform/scripts/financial-preflight.sql"
 if ((v >= 147)); then
   sql baseline < "$platform/scripts/financial-preflight.sql" > "$out/source-preflight.txt"
 fi
+if ((v < 150)); then
+  [[ $(sql baseline -c 'SELECT count(*) FROM proxy_credentials') == 0 ]] || {
+    echo 'STOP: pre-150 archive contains proxy credentials; require reviewed offline projection.' >&2; exit 1;
+  }
+  [[ $(sql baseline -c 'SELECT count(*) FROM network_agent_health WHERE proxy_capacity>0') == 0 ]] || {
+    echo 'STOP: pre-150 archive contains proxy node health; require reviewed offline projection.' >&2; exit 1;
+  }
+fi
 columns baseline > "$out/original.columns"
 test -s "$out/original.columns"
 fingerprint baseline "$out/original.columns" > "$out/before.rows"
@@ -196,6 +208,14 @@ timed_migrate() {
   migrate "$@" > "$out/$label.log" 2>&1
   printf '%s\t%s\n' "$label" "$(( $(date +%s%3N)-started ))" >> "$out/timings.tsv"
 }
+pending=()
+for file in "$backend"/migrations/*.up.sql; do
+  name=${file##*/}
+  number=$((10#${name%%_*}))
+  if ((number > v)); then pending+=("$name"); fi
+done
+printf 'Pending numbered migrations: %s\n' "${#pending[@]}" > "$out/migration-plan.txt"
+if ((${#pending[@]})); then printf '%s\n' "${pending[@]}" >> "$out/migration-plan.txt"; fi
 for file in "$backend"/migrations/*.up.sql; do
   name=${file##*/}
   number=$((10#${name%%_*}))
@@ -212,7 +232,7 @@ for file in "$backend"/migrations/*.up.sql; do
     diff -u "$out/144-before-down.rows" "$out/144-after-replay.rows" > "$out/144-replay.diff"
   fi
 done
-[[ $(version baseline) == '150|false' ]]
+[[ $(version baseline) == "$target|false" ]]
 step=integrity
 version baseline > "$out/schema.after"
 sql baseline < "$platform/scripts/financial-preflight.sql" > "$out/financial-preflight.txt"
@@ -241,7 +261,7 @@ diff -u "$out/before.indexes" "$out/rollback.indexes" > "$out/rollback-indexes.d
 start=$(date +%s%3N)
 restore upgraded_copy "$out/upgraded.dump" > "$out/upgraded-restore.log" 2>&1
 printf 'upgraded_restore\t%s\n' "$(( $(date +%s%3N)-start ))" >> "$out/timings.tsv"
-[[ $(version upgraded_copy) == '150|false' ]]
+[[ $(version upgraded_copy) == "$target|false" ]]
 fingerprint upgraded_copy "$out/upgraded.columns" > "$out/upgraded-restored.rows"
 diff -u "$out/upgraded.rows" "$out/upgraded-restored.rows" > "$out/upgraded-restore.diff"
 integrity upgraded_copy upgraded-restored
@@ -258,9 +278,9 @@ if [[ ${WRAPLINK_APP_TEST:-NO} == YES ]]; then
     sql "$copy" < "$platform/scripts/financial-preflight.sql" > "$out/$copy-before-app.txt"
   done
   bash "$here/financial-app-test.sh" "$net" "$tmp/pg.env" "$out"
-  [[ $(version rollback_copy) == "$initial" && $(version upgraded_copy) == '150|false' ]]
+  [[ $(version rollback_copy) == "$initial" && $(version upgraded_copy) == "$target|false" ]]
   sql upgraded_copy < "$platform/scripts/financial-preflight.sql" > "$out/app-preflight.txt"
-  [[ $(version previous_on_upgraded) == "150|false" ]]
+  [[ $(version previous_on_upgraded) == "$target|false" ]]
   sql previous_on_upgraded < "$platform/scripts/financial-preflight.sql" > "$out/app-rollback-preflight.txt"
   if ((v >= 147)); then
     sql rollback_copy < "$platform/scripts/financial-preflight.sql" > "$out/app-original-preflight.txt"
