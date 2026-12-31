@@ -83,6 +83,16 @@ class Toolkit(unittest.TestCase):
         CREATE TABLE payments(id uuid PRIMARY KEY,subscription_id uuid REFERENCES user_subscriptions,
           amount_minor bigint,currency text,metadata jsonb,provider_reference text);
         CREATE TABLE financial_quote(id uuid PRIMARY KEY,breakdown jsonb);
+        -- Operational proxy rows never cross the allowlist projection.
+        CREATE TABLE proxy_credentials(id uuid PRIMARY KEY, proxy_node_id text, proxy_protocol text,
+            custom_password_hash text, applied_at timestamptz);
+        CREATE TABLE network_ip_approvals(id uuid PRIMARY KEY, client_ip inet, proxy_node_id text, proxy_protocol text);
+        CREATE TABLE proxy_tunnel_tickets(credential_id uuid REFERENCES proxy_credentials, node_id text);
+        CREATE VIEW active_proxy_ip_authorizations AS SELECT id FROM proxy_credentials WHERE applied_at IS NOT NULL;
+        CREATE VIEW ready_proxy_ip_nodes AS SELECT proxy_node_id FROM proxy_credentials WHERE false;
+        CREATE FUNCTION enforce_proxy_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RETURN NEW; END $$;
+        CREATE TRIGGER proxy_binding BEFORE INSERT ON proxy_tunnel_tickets FOR EACH ROW EXECUTE FUNCTION enforce_proxy_binding();
         CREATE TABLE email_notification_outbox(id bigint PRIMARY KEY,payload jsonb);
         CREATE TABLE email_notification_delivery_attempts(
             outbox_id bigint REFERENCES email_notification_outbox ON DELETE CASCADE,error_code text);
@@ -94,6 +104,9 @@ class Toolkit(unittest.TestCase):
         sql('clean',ddl)
         sql('raw',ddl+"""
         INSERT INTO users VALUES(gen_random_uuid(),'canary@example.org','192.0.2.1');
+        INSERT INTO proxy_credentials VALUES(gen_random_uuid(),'canary-proxy','tls','canary-hash',now());
+        INSERT INTO network_ip_approvals VALUES(gen_random_uuid(),'192.0.2.1','canary-proxy','tls');
+        INSERT INTO proxy_tunnel_tickets SELECT id,proxy_node_id FROM proxy_credentials;
         INSERT INTO email_notification_outbox VALUES(1,'{"secret":"canary"}');
         INSERT INTO email_notification_delivery_attempts VALUES(1,'canary');
         INSERT INTO email_notification_publications VALUES(gen_random_uuid(),'canary');
@@ -104,6 +117,11 @@ class Toolkit(unittest.TestCase):
         INSERT INTO payments SELECT gen_random_uuid(),id,9223372036854775807,'IRR','{"private":{"key":"canary","ip":"192.0.2.1"}}','canary' FROM user_subscriptions;
         INSERT INTO financial_quote VALUES(gen_random_uuid(),'{"tax_minor":12,"customer_fee":3,"merchant_fee":0,"pricing":[{"code":"canary","original_minor":100}],"rate":{"rate":1.0000000000000001}}');
         """)
+        s.compare(sql('raw', s.PROXY_DEFINITIONS), sql('clean', s.PROXY_DEFINITIONS))
+        sql('raw', 'ALTER TABLE proxy_tunnel_tickets DISABLE TRIGGER proxy_binding')
+        with self.assertRaises(SystemExit):
+            s.compare(sql('raw', s.PROXY_DEFINITIONS), sql('clean', s.PROXY_DEFINITIONS))
+        sql('raw', 'ALTER TABLE proxy_tunnel_tickets ENABLE TRIGGER proxy_binding')
         for add,drop in [('CREATE TABLE unknown(x text)','DROP TABLE unknown'),
                          ('ALTER TABLE email_notification_outbox ADD extra text',
                           'ALTER TABLE email_notification_outbox DROP extra'),
@@ -136,6 +154,8 @@ class Toolkit(unittest.TestCase):
             self.assertEqual(sql('rollback', 'SELECT count(*) FROM email_notification_'+table), '0')
         with self.assertRaises(sp.CalledProcessError):
             sql('rollback', "INSERT INTO email_notification_delivery_attempts VALUES(1,'orphan')")
+        for table in ('proxy_credentials', 'network_ip_approvals', 'proxy_tunnel_tickets'):
+            self.assertEqual(sql('rollback', 'SELECT count(*) FROM '+table), '0')
         data = docker('exec',pg,'pg_dump','-U','postgres','--data-only','rollback')
         for marker in [b'canary',b'192.0.2.1']:
             self.assertNotIn(marker,data)

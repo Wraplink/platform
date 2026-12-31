@@ -10,7 +10,7 @@ backend=$(realpath "$3")
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ && -s .env && -f compose.yml ]]
 [[ $mode == inspect && $# == 3 || $mode == backup && $# == 4 ]]
 [[ $(git -C "$backend" branch --show-current) == main ]]
-[[ $(sha256sum "$backend/scripts/edge-release.sha256" | cut -c1-64) == 690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646 ]]
+[[ $(sha256sum "$backend/scripts/edge-release.sha256" | cut -c1-64) == 6b64c37e00a43d52813e3c91031105be5ed9f260342d351e3e178ee9bb4a5300 ]]
 (cd "$backend"; sha256sum --quiet --strict -c scripts/edge-release.sha256
  diff <(awk '{print $2}' scripts/edge-release.sha256 | sort) <(printf '%s\n' migrations/*.sql | sort))
 id=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=postgres)
@@ -25,6 +25,8 @@ pg() {
   "${dc[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=5s' postgres sh -ec \
     'exec "$@" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' sh "$@"
 }
+server_number=$(pg psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')
+[[ $server_number =~ ^17[0-9]{4}$ ]] || { echo 'STOP: PostgreSQL 17 required' >&2; exit 1; }
 state=$(pg psql -XqAt -v ON_ERROR_STOP=1 -c 'SELECT version,dirty FROM public.schema_migrations')
 printf 'migration|dirty\n%s\n' "$state"
 pg psql -X -v ON_ERROR_STOP=1 <<'SQL'
@@ -38,7 +40,7 @@ FROM pg_tables WHERE schemaname='public' AND tablename ~ '^(users$|plans$|user_s
 \gexec
 ROLLBACK;
 SQL
-[[ $state =~ ^(13[89]|14[0-9])\|f$ ]] || { echo 'Dirty or unsupported source' >&2; exit 1; }
+[[ $state =~ ^(13[89]|14[0-9]|150)\|f$ ]] || { echo 'Dirty or unsupported source' >&2; exit 1; }
 for path in "$backend"/migrations/*.up.sql; do
   name=${path##*/}
   if ((10#${name%%_*} > ${state%|f})); then printf 'Pending %s\n' "$name"; fi

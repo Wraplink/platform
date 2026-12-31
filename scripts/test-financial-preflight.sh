@@ -61,8 +61,39 @@ sql -f financial-preflight.sql
 sql -c 'UPDATE schema_migrations SET dirty=true'
 reject 'dirty schema'
 sql -c 'UPDATE schema_migrations SET dirty=false,version=150'
-reject 'unreviewed schema'
-sql -c 'UPDATE schema_migrations SET version=149'
+reject 'missing session-only proxy schema'
+# Synthetic catalog for the 150 preflight. Backend CI separately exercises the
+# actual pinned migration and session authorization behavior.
+sql <<'SQL'
+CREATE TABLE proxy_credentials(id int, proxy_node_id text, proxy_protocol text, applied_at timestamptz);
+CREATE TABLE network_ip_approvals(proxy_node_id text, proxy_protocol text);
+CREATE TABLE proxy_tunnel_tickets(credential_id int);
+CREATE VIEW active_proxy_ip_authorizations AS SELECT id FROM proxy_credentials;
+CREATE VIEW ready_proxy_ip_nodes AS SELECT proxy_node_id FROM proxy_credentials;
+ALTER TABLE proxy_credentials ADD CONSTRAINT proxy_active_session_only CHECK (id > 0);
+CREATE INDEX proxy_pending_node_idx ON proxy_credentials(proxy_node_id);
+SQL
+reject 'missing proxy binding trigger'
+sql <<'SQL'
+CREATE FUNCTION enforce_proxy_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RETURN NEW; END $$;
+CREATE TRIGGER proxy_binding BEFORE INSERT ON proxy_tunnel_tickets FOR EACH ROW EXECUTE FUNCTION enforce_proxy_binding();
+SQL
+sql -f financial-preflight.sql
+sql -c 'ALTER TABLE proxy_tunnel_tickets DISABLE TRIGGER proxy_binding'
+reject 'disabled proxy binding trigger'
+sql -c 'ALTER TABLE proxy_tunnel_tickets ENABLE TRIGGER proxy_binding; DROP INDEX proxy_pending_node_idx'
+reject 'missing proxy pending index'
+sql -c 'CREATE INDEX proxy_pending_node_idx ON proxy_credentials(proxy_node_id); ALTER TABLE network_ip_approvals DROP COLUMN proxy_protocol'
+reject 'missing proxy column'
+sql -c 'ALTER TABLE network_ip_approvals ADD COLUMN proxy_protocol text; UPDATE schema_migrations SET version=151'
+reject 'unreviewed future schema'
+sql -c 'UPDATE schema_migrations SET version=150'
+sql -f financial-preflight.sql
+sql -c "UPDATE crypto_settings SET policy=jsonb_build_object('Enabled',true)"
+reject 'crypto policy enabled on schema 150'
+sql -c "UPDATE crypto_settings SET policy=jsonb_build_object('Enabled',false)"
+sql -f financial-preflight.sql
 summary=$(sql -f financial-inventory.sql)
 grep -Fxq 'payment/succeeded,USD,2,130' <<<"$summary"
 grep -Fxq 'payment/succeeded,IRR,1,125' <<<"$summary"
