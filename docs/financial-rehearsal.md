@@ -8,9 +8,14 @@ CI, chat, telemetry, cloud storage or unapproved systems.
 
 ## Release inputs and configuration
 
-For the historical clean-150 release, the reviewed Backend manifest covers 207 SQL files through migration 149. Its
-SHA-256 is `690416a51f6880d07fffb09b2da6a36439540ef8f56a6275db9d1345d2495646`.
-Platform verifies both 150 scripts separately with scripts/financial-150.sha256. The combined inventory is 209 files. A restored clean 150 must skip all migrations and pass the proxy binding checks. Retain only session-compatible rollback images. Recheck main before use. Stop for a newer schema or manifest until the schema,
+The historical Backend #167 manifest covers 209 SQL files through migration 150. Its
+SHA-256 is `6b64c37e00a43d52813e3c91031105be5ed9f260342d351e3e178ee9bb4a5300`.
+On 2026-12-30/31 the operator reported PostgreSQL 17.12 with clean migration 150
+and both crypto database gates false. There are no pending numbered migrations
+at this release target. No production archive has been restored and no actual
+production image digests have been checked. The earlier fixture results below
+are historical, not evidence for this new target.
+Recheck main before use. Stop for a newer schema or manifest until the schema,
 projection and recovery policy have been reviewed and retested. This release
 adds no required gateway or affinity variables for the disabled rollout.
 Keep the existing Compose project and overlays, exclude compose.crypto.yml,
@@ -32,7 +37,11 @@ forces `WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED=false`. Do not enable SMTP.
 From 147 onward the sanitizer and runner require a clean reviewed version,
 disabled finance switches and exactly one disabled crypto payment method.
 At 148 the crypto policy must also contain JSON boolean false in `Enabled`.
-At 149 and 150 affinity must contain JSON boolean false in `edge_settings.enabled`.
+At 149 and later affinity must contain JSON boolean false in `edge_settings.enabled`.
+At 150 the session-only proxy binding constraint, enabled trigger, pending
+index, required columns and authorization/readiness views must be present.
+The sanitizer additionally compares the 150 proxy trigger/function/view
+definitions with the exact pinned schema. A ledger change alone is insufficient.
 A missing row, missing key, null or string value fails. These checks run before
 application access and again after testing the restored copies. For older
 baselines the runner verifies the legacy method and the expected migration
@@ -43,7 +52,7 @@ For Backend #168 the [151 release gate](edge-release.md#route-revision-hotfix-ca
 
 ## 1. Operator on the central server
 
-Stage the reviewed #94 head for pre-merge testing, or Platform main after it contains #94, as a separate checkout at
+Stage reviewed Platform main containing the schema-150 rehearsal update (not the old 149-only toolkit), after [Backend #168](https://github.com/WrapLink/backend/pull/168) and its main CI pass as a separate checkout at
 `/opt/wraplink/rehearsal-tools` and a clean, verified Backend main at
 `/opt/wraplink/rehearsal-backend`. Do not switch the live checkout. Confirm the
 mounted, encrypted, operator-only filesystem at `/mnt/secure` with the storage
@@ -76,7 +85,7 @@ time WRAPLINK_ENCRYPTED_STORAGE=YES bash "$TOOLS/scripts/financial-backup.sh" ba
 printf '%s\n' "$RUN"
 ~~~
 
-The reported production baseline must be clean 150 with no pending SQL. Stop on any discrepancy. For historical labs stop on a dirty ledger, version outside 138–150, wrong extensions,
+Stop on a dirty or unexpected ledger, version outside 138–151 or above the pinned target, wrong extensions,
 unexpected migration list, or PostgreSQL major other than 17. The backup is a
 consistent pg_dump custom archive. Inspection counts are a separate snapshot.
 Record the digest in a separate authenticated operator record. SHA-256 detects
@@ -120,7 +129,7 @@ printf '%s\n' "$LAB"
 ~~~
 
 The raw cluster has no network or host mounts. It reconstructs a trusted schema
-at the observed clean version from the reviewed manifests through 150. Both
+at the observed clean version from the reviewed manifest through the selected target. Both
 schemas pass through pg_dump/restore to normalize PostgreSQL expressions. Extra,
 missing or changed tables and columns, unexpected constraints and indexes, and
 unreviewed migration files stop projection. Review any new schema before changing
@@ -136,7 +145,7 @@ archive is given its final name.
   mapped consistently. Nonfinancial operational tables revert to migration seeds.
 * Replace emails, names, bank and receipt data, login state, gateway references,
   addresses and policy. Strip payment metadata and audit detail. Credentials,
-  passwords, sessions, agent data, OAuth, IP logs, outboxes and support records
+  passwords, sessions, proxy bindings/IP approvals/tickets, agent data, OAuth, IP logs, outboxes and support records
   are excluded. Salt and source DDL are never exported. This is pseudonymized,
   still sensitive data. Retained IDs, timestamps and amounts can enable linkage.
 * Inspect projection counts and approve residual risk inside quarantine. Only a
@@ -189,7 +198,7 @@ time bash scripts/rehearse-financial-database.sh "$BACKEND" "$LAB/projected/sani
 ~~~
 
 Require successful exit, both PASS results, empty diffs, verified images,
-clean 150 and disabled feature gates. Review report.json for before/after and
+a clean target ledger and disabled feature gates. A baseline at 150 must show only 151 for Backend #168, or zero forward migrations for #167 (see migration-plan.txt). Review report.json for before/after and
 rollback hashes and counts. timings.tsv measures milliseconds including startup.
 The forward sum excludes the disposable 144 replay. The restore measurements
 exclude application startup and reconciliation. Record total wall time from
@@ -198,7 +207,15 @@ timing is a production recovery objective. Protect the private reports and
 compare per-currency totals against the source owner’s statements.
 
 Migrations run individually, including 146 reservations, 147 preferences, 148
-crypto, 149 affinity and 150 proxy sessions when pending in historical fixtures. The 144 replay is disposable only.
+crypto, 149 affinity and 150 session-only proxy when pending. The 144 replay
+is disposable only. Migration 150 intentionally revokes legacy proxy
+credentials and marks proxy nodes offline; these operational rows are excluded
+from the reviewed projection. The runner refuses pre-150 archives with proxy
+credentials or proxy-capable node health rows instead of ignoring their changes.
+All original table comparisons remain strict. Never run the 150 down migration:
+it does not recover revoked identities, and older applications must be tested
+against the actual upgraded schema. See [proxy roll-out](proxy.md) for fleet
+compatibility. A source matching the pinned target is restored and compared without migrations.
 The runner compares all original columns plus currency totals, restores both
 archives into fresh databases, and checks candidate and previous application
 health, English, Persian, plans and disabled crypto. Previous images run on both an independent upgraded copy and the restored original schema. SKIPPED is never app approval.
@@ -213,7 +230,7 @@ database size, available RAM, temporary sort space and WAL growth.
   `a2f1093801c6e4c10679de91606b02e4730333ce`, DNS Control
   `dc4deba34bbab2a9a513a312dd765b22ceac1b2c`. All 207 reviewed SQL files
   matched. No version above 149 was present.
-* The 138–149 fixture run used Web `632ab393baa8982c8e4f0944a1d32c123f383026`.
+* The 138–150 fixture run used Web `632ab393baa8982c8e4f0944a1d32c123f383026`.
   Forward migrations totaled 6.870 seconds, excluding 144 down/replay.
   Initial, rollback and upgraded restores took 1.374, 1.351 and 1.860 seconds.
   Nine comparisons were empty. The USD and IRR totals, discount redemption,
@@ -272,7 +289,7 @@ Require old applications on the upgraded schema before application-only rollback
 A full recovery requires an independent fresh restore of the protected original
 or PITR and reconciliation of later payments and usage before cutover.
 
-CI runs only synthetic fixtures via `python3 -B scripts/test-financial-rehearsal.py -v`.
+The schema-150 checks use synthetic fixtures; no production restore is claimed. CI runs only synthetic fixtures via `python3 -B scripts/test-financial-rehearsal.py -v`.
 Local synthetic checks exercised schema 138 through 149 and both app generations.
 No production-derived backup has been validated. Synthetic results cannot clear
 the production gate.

@@ -146,7 +146,10 @@ done
   echo 'STOP: legacy crypto method not disabled; reconcile before upgrading.' >&2; exit 1;
 }
 # Preserve ALL original public-table rows using their original column projections.
-# New columns in 149 are deliberately excluded from the pre/post comparison; verified separately.
+# New columns in 149 and 150 are deliberately excluded from the pre/post comparison.
+# Proxy credentials and health rows must be absent in projected pre-150 inputs: the
+# migration intentionally revokes credentials and marks proxy nodes offline. Do not
+# waive the row comparisons for a populated operational archive.
 columns() {
   sql "$1" -F $'\t' -c "
     SELECT c.relname, string_agg(format('%I',a.attname),',' ORDER BY a.attnum)
@@ -176,6 +179,14 @@ test -s "$platform/scripts/financial-preflight.sql"
 if ((v >= 147)); then
   sql baseline < "$platform/scripts/financial-preflight.sql" > "$out/source-preflight.txt"
 fi
+if ((v < 150)); then
+  [[ $(sql baseline -c 'SELECT count(*) FROM proxy_credentials') == 0 ]] || {
+    echo 'STOP: pre-150 archive contains proxy credentials; require reviewed offline projection.' >&2; exit 1;
+  }
+  [[ $(sql baseline -c 'SELECT count(*) FROM network_agent_health WHERE proxy_capacity>0') == 0 ]] || {
+    echo 'STOP: pre-150 archive contains proxy node health; require reviewed offline projection.' >&2; exit 1;
+  }
+fi
 columns baseline > "$out/original.columns"
 test -s "$out/original.columns"
 fingerprint baseline "$out/original.columns" > "$out/before.rows"
@@ -197,6 +208,14 @@ timed_migrate() {
   migrate "$@" > "$out/$label.log" 2>&1
   printf '%s\t%s\n' "$label" "$(( $(date +%s%3N)-started ))" >> "$out/timings.tsv"
 }
+pending=()
+for file in "$backend"/migrations/*.up.sql; do
+  name=${file##*/}
+  number=$((10#${name%%_*}))
+  if ((number > v)); then pending+=("$name"); fi
+done
+printf 'Pending numbered migrations: %s\n' "${#pending[@]}" > "$out/migration-plan.txt"
+if ((${#pending[@]})); then printf '%s\n' "${pending[@]}" >> "$out/migration-plan.txt"; fi
 for file in "$backend"/migrations/*.up.sql; do
   name=${file##*/}
   number=$((10#${name%%_*}))

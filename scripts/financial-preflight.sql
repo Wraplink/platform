@@ -31,10 +31,32 @@ BEGIN
  ELSIF to_regclass('network_edge_affinity') IS NOT NULL THEN
   RAISE EXCEPTION 'unexpected affinity schema before migration 149';
  END IF;
- IF v >= 150 AND (NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid=to_regclass('public.proxy_credentials') AND conname='proxy_active_session_only' AND convalidated)
-    OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.proxy_tunnel_tickets') AND tgname='proxy_binding' AND tgenabled IN ('O','A'))
-    OR to_regclass('proxy_pending_node_idx') IS NULL) THEN
-  RAISE EXCEPTION 'missing proxy session safeguards at 150';
+ -- Schema 150 adds a fail-closed session binding. Merely changing the ledger
+ -- must never make an older schema pass the preflight.
+ IF v >= 150 THEN
+  IF (SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+      WHERE c.relnamespace='public'::regnamespace AND a.attnum>0 AND NOT a.attisdropped
+      AND (c.relname::text,a.attname::text,format_type(a.atttypid,a.atttypmod)) IN (
+       ('proxy_credentials','proxy_node_id','text'),
+       ('proxy_credentials','proxy_protocol','text'),
+       ('proxy_credentials','applied_at','timestamp with time zone'),
+       ('network_ip_approvals','proxy_node_id','text'),
+       ('network_ip_approvals','proxy_protocol','text')
+      )) <> 5 OR NOT EXISTS (
+       SELECT FROM pg_constraint WHERE conrelid=to_regclass('public.proxy_credentials')
+       AND conname='proxy_active_session_only' AND contype='c' AND convalidated
+      ) OR NOT EXISTS (
+       SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.proxy_tunnel_tickets')
+       AND tgname='proxy_binding' AND tgfoid=to_regprocedure('public.enforce_proxy_binding()')
+       AND NOT tgisinternal AND tgenabled IN ('O','A')
+      ) OR NOT EXISTS (
+       SELECT FROM pg_index WHERE indexrelid=to_regclass('public.proxy_pending_node_idx')
+       AND indrelid=to_regclass('public.proxy_credentials') AND indisvalid AND indisready
+      ) OR NOT EXISTS (
+       SELECT FROM pg_class WHERE oid=to_regclass('public.active_proxy_ip_authorizations') AND relkind='v'
+      ) OR NOT EXISTS (
+       SELECT FROM pg_class WHERE oid=to_regclass('public.ready_proxy_ip_nodes') AND relkind='v'
+      ) THEN RAISE EXCEPTION 'session-only proxy schema incomplete'; END IF;
  END IF;
  IF v = 151 AND ((SELECT count(*) FROM pg_trigger
    WHERE tgrelid=to_regclass('public.network_route_assignments')

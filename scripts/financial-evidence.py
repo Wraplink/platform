@@ -26,7 +26,7 @@ def fingerprint(stream):
 def report(out, status, apps):
     results = {'database': status, 'applications': apps}
     for key in ['schema.before','schema.after','backend.revision','database-images.txt',
-                'application-images.txt','input.sha256','failed-step']:
+                'application-images.txt','input.sha256','migration-plan.txt','failed-step']:
         if (out/key).exists():
             results[key] = (out/key).read_text().strip()
     for key in ['timings.tsv','before.rows','after.rows','rollback.rows']:

@@ -23,6 +23,8 @@ pg() {
   "${dc[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=5s' postgres sh -ec \
     'exec "$@" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' sh "$@"
 }
+server_number=$(pg psql -XqAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')
+[[ $server_number =~ ^17[0-9]{4}$ ]] || { echo 'STOP: PostgreSQL 17 required' >&2; exit 1; }
 state=$(pg psql -XqAt -v ON_ERROR_STOP=1 -c 'SELECT version,dirty FROM public.schema_migrations')
 printf 'migration|dirty\n%s\n' "$state"
 pg psql -X -v ON_ERROR_STOP=1 <<'SQL'
