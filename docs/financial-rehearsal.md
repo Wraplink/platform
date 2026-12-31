@@ -32,7 +32,7 @@ forces `WRAPLINK_EMAIL_NOTIFICATIONS_ENABLED=false`. Do not enable SMTP.
 From 147 onward the sanitizer and runner require a clean reviewed version,
 disabled finance switches and exactly one disabled crypto payment method.
 At 148 the crypto policy must also contain JSON boolean false in `Enabled`.
-At 149 affinity must contain JSON boolean false in `edge_settings.enabled`.
+At 149 and 150 affinity must contain JSON boolean false in `edge_settings.enabled`.
 A missing row, missing key, null or string value fails. These checks run before
 application access and again after testing the restored copies. For older
 baselines the runner verifies the legacy method and the expected migration
@@ -74,7 +74,7 @@ time WRAPLINK_ENCRYPTED_STORAGE=YES bash "$TOOLS/scripts/financial-backup.sh" ba
 printf '%s\n' "$RUN"
 ~~~
 
-Stop on a dirty or unexpected ledger, version outside 138–150, wrong extensions,
+The reported production baseline must be clean 150 with no pending SQL. Stop on any discrepancy. For historical labs stop on a dirty ledger, version outside 138–150, wrong extensions,
 unexpected migration list, or PostgreSQL major other than 17. The backup is a
 consistent pg_dump custom archive. Inspection counts are a separate snapshot.
 Record the digest in a separate authenticated operator record. SHA-256 detects
@@ -196,7 +196,7 @@ timing is a production recovery objective. Protect the private reports and
 compare per-currency totals against the source owner’s statements.
 
 Migrations run individually, including 146 reservations, 147 preferences, 148
-crypto , 149 affinity and 150 proxy sessions when pending in historical fixtures. The 144 replay is disposable only.
+crypto, 149 affinity and 150 proxy sessions when pending in historical fixtures. The 144 replay is disposable only.
 The runner compares all original columns plus currency totals, restores both
 archives into fresh databases, and checks candidate and previous application
 health, English, Persian, plans and disabled crypto. Previous images run on both an independent upgraded copy and the restored original schema. SKIPPED is never app approval.

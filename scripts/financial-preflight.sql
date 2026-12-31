@@ -31,8 +31,8 @@ BEGIN
  ELSIF to_regclass('network_edge_affinity') IS NOT NULL THEN
   RAISE EXCEPTION 'unexpected affinity schema before migration 149';
  END IF;
- IF v = 150 AND (NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='proxy_credentials'::regclass AND conname='proxy_active_session_only' AND convalidated)
-    OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='proxy_tunnel_tickets'::regclass AND tgname='proxy_binding' AND tgenabled IN ('O','A'))
+ IF v = 150 AND (NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid=to_regclass('public.proxy_credentials') AND conname='proxy_active_session_only' AND convalidated)
+    OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.proxy_tunnel_tickets') AND tgname='proxy_binding' AND tgenabled IN ('O','A'))
     OR to_regclass('proxy_pending_node_idx') IS NULL) THEN
   RAISE EXCEPTION 'missing proxy session safeguards at 150';
  END IF;

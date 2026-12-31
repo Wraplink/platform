@@ -4,9 +4,7 @@
 
 For the actual upgrade use the [combined maintenance decision](edge-release.md#choose-one-maintenance-procedure) and the restricted backup, sanitization, per-version checks and rollback rehearsal in [financial-rehearsal.md](financial-rehearsal.md). The short example below is for a synthetic fixture or an already sanitized lab source only. Never transfer raw customer data into an ordinary test environment.
 
-The reviewed Backend release 54f3ffe includes Factory Reset at 139, Finance #159 at 140–147, Crypto #161 at 148 and affinity #162 at 149. The combined release passed the checksum preflight. Both source integration orders produced tree be2bfa67fb81a8aa2b9d878dbd546ad47eba96b2. Database execution always follows increasing version order. Installing the schema does not authorize payment or affinity activation.
-
-Compare the actual release artifact against the reviewed inventory. Never install 149 while missing 140–148. A version ledger cannot fill those gaps later. For a restored copy at 147, verify 148 then 149 and rehearse rollback on synthetic, unused data only. Never run financial down scripts against retained records.
+The current inventory covers Factory Reset at 139, Finance at 140–147, Crypto at 148, affinity at 149 and session-only proxy at 150. Compare all 209 files with the deployed artifacts. The following example assumes a sanitized 150 baseline. A dirty or different version requires separate review.
 
 Use a secure operator host with PostgreSQL 17 tools, protected libpq service definitions for source and an empty isolated restore database, and encrypted backup storage. Never use a shared database as the restore target. Run in Bash after authorization. Save the deployed SQL hashes separately from the release manifest.
 

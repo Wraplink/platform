@@ -146,7 +146,7 @@ set -Eeuo pipefail
 umask 077
 git clone --branch main https://github.com/WrapLink/platform.git platform-lab
 cd platform-lab
-mkdir services
+mkdir -p services
 git clone --branch main https://github.com/WrapLink/backend.git services/backend
 git clone --branch main https://github.com/WrapLink/web.git services/web
 git rev-parse HEAD
@@ -367,13 +367,8 @@ for s in backend web; do
   docker image load -i "$ART/$s.tested.tar"
   test "$(docker image inspect "$(cat "$ART/$s.tag")" -f '{{.Id}}')" = "$(cat "$ART/$s.image-id")"
 done
-# Load the approved migration image archive/digest if not already available.
-MIG_ID=$(awk 'NR==2 {print $1}' "$EVIDENCE/database-images.txt")
-docker image inspect "$MIG_ID" >/dev/null
-mig_tag="wraplink-release/migrate:$(basename "$SAVE")"
-docker image tag "$MIG_ID" "$mig_tag"
-printf 'services:\n  backend:\n    image: %s\n  web:\n    image: %s\n  migrate:\n    image: %s\n' \
-  "$(cat "$ART/backend.tag")" "$(cat "$ART/web.tag")" "$mig_tag" > "$SAVE/candidate.yml"
+printf 'services:\n  backend:\n    image: %s\n  web:\n    image: %s\n' \
+  "$(cat "$ART/backend.tag")" "$(cat "$ART/web.tag")" > "$SAVE/candidate.yml"
 dc -f "$SAVE/candidate.yml" config --quiet
 test "$(docker inspect -f '{{.Image}}' "$(dc ps -q postgres)")" = "$(awk 'NR==1 {print $1}' "$EVIDENCE/database-images.txt")"
 db -Atc 'SELECT version||chr(124)||dirty::text FROM schema_migrations' > "$SAVE/current-version"
@@ -482,7 +477,7 @@ db -c 'SELECT version,dirty FROM schema_migrations;'
 dc ps
 ~~~
 
-Repeat all health and network checks before reopening. If migration is dirty, preserve actual DB, WAL, backups and logs; no force/renumber/delete or automatic rerun. If old app cannot work against 149, prefer forward repair.
+Repeat all health and network checks before reopening. If migration is dirty, preserve actual DB, WAL, backups and logs; no force/renumber/delete or automatic rerun. If old app cannot work against 150, prefer forward repair.
 
 Full database restoration is separate disaster recovery requiring approval. A pre-upgrade dump could rewind new payments, receipts, subscriptions and usage. Never use restore.sh in-place for schema rollback. Restore to a fresh instance/volume using the method in §5 or PITR; verify schema, roles/ACLs, extensions, constraints, indices, row/accounting inventory and old app/readiness. Reconcile writes since backup against statements, payment and edge journal records. Only after explicit operator/data owner authorization may there be a recovered DB cutover. Keep the original isolated for recovery/forensics.
 
@@ -490,7 +485,7 @@ Full database restoration is separate disaster recovery requiring approval. A pr
 
 - [x] Verify all six original PRs and #163 merged, migration inventory and SQL hashes verified.
 - [x] Verify post-merge Backend main CI for #163.
-- [x] Review disabled default configuration and extra 149 migration; identify open follow-up PRs.
+- [x] Review disabled defaults and session-only proxy requirements through 150.
 - [ ] Measure real clean production schema/PostgreSQL version, deployed images and actual node/overlay configuration.
 - [ ] Obtain approved sanitized production archive; complete real restore, migrations, inventory and recovery tests; record timings.
 - [ ] Test exact app builds and rollback images against production-derived copies; verify deployed fleet compatibility and legacy workflows. Record actual image IDs/digests and archive hashes.
