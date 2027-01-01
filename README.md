@@ -295,3 +295,5 @@ For an existing installation, follow [the migration 000138 runbook](docs/gaming-
 
 [Crypto payment rollout and recovery](docs/crypto-payments.md)
 See the [financial architecture and rollout notes](docs/financial-architecture.md) for staging checks and limitations.
+
+See [Administrative node lifecycle](docs/node-lifecycle.md) for permissions, failover and schema 152.

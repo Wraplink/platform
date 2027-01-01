@@ -38,8 +38,9 @@ FROM pg_tables WHERE schemaname='public' AND tablename ~ '^(users$|plans$|user_s
 \gexec
 ROLLBACK;
 SQL
-[[ $state =~ ^(13[89]|14[0-9]|150|151)\|f$ ]] || { echo 'Dirty or unsupported source' >&2; exit 1; }
+[[ $state =~ ^(13[89]|14[0-9]|150|151|152)\|f$ ]] || { echo 'Dirty or unsupported source' >&2; exit 1; }
 [[ $state != '151|f' || -s "$backend/migrations/000151_route_policy_revision.up.sql" ]]
+[[ $state != '152|f' || -s "$backend/migrations/000152_node_lifecycle.up.sql" ]]
 for path in "$backend"/migrations/*.up.sql; do
   name=${path##*/}
   if ((10#${name%%_*} > ${state%|f})); then printf 'Pending %s\n' "$name"; fi
