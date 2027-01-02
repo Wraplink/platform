@@ -37,3 +37,5 @@ For stuck changes check node authentication, clock drift, TLS, control endpoint 
 ## Rollback
 
 Hide the Web controls and pause changes. Prefer reverting Web alone. Before downgrading services, isolate restricted endpoints, drain recovery work, preserve the audit and take a fresh verified backup. Resolve restrictions explicitly under operator control. Migration 152 down refuses disabled DNS and edge nodes. Proxy flags survive in the pre-existing column. Stop new binaries, run one down migration to 151, verify the audit archive and inventory, then restore compatible services. Reapplying 152 creates a new audit stream. Never force the schema version or restore an old production dump over newer financial activity.
+
+For a disposable Debian 13 lab, follow the [distributed staging procedure](stage-152.md).
