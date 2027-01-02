@@ -5,7 +5,7 @@ DECLARE
  v bigint;
 BEGIN
  SELECT version INTO STRICT v FROM schema_migrations;
- IF v IS NULL OR v NOT BETWEEN 147 AND 151 OR EXISTS (
+ IF v IS NULL OR v NOT BETWEEN 147 AND 152 OR EXISTS (
    SELECT FROM schema_migrations WHERE dirty IS DISTINCT FROM false
  ) THEN RAISE EXCEPTION 'dirty or unreviewed financial schema'; END IF;
  IF (SELECT count(*) FROM financial_settings)<>1 OR EXISTS(
@@ -58,7 +58,8 @@ BEGIN
        SELECT FROM pg_class WHERE oid=to_regclass('public.ready_proxy_ip_nodes') AND relkind='v'
       ) THEN RAISE EXCEPTION 'session-only proxy schema incomplete'; END IF;
  END IF;
- IF v = 151 AND ((SELECT count(*) FROM pg_trigger
+ IF v >= 152 AND (to_regclass('network_node_events') IS NULL OR to_regclass('network_dns_admin') IS NULL OR to_regclass('network_excluded_addresses') IS NULL OR to_regclass('network_proxy_recovery') IS NULL OR to_regprocedure('network_node_synced(text,text)') IS NULL) THEN RAISE EXCEPTION 'node lifecycle schema incomplete'; END IF;
+ IF v >= 151 AND ((SELECT count(*) FROM pg_trigger
    WHERE tgrelid=to_regclass('public.network_route_assignments')
    AND tgname IN ('route_revision_insert','route_revision_update','route_revision_delete')
    AND tgfoid=to_regprocedure('public.bump_effective_route_revision()')

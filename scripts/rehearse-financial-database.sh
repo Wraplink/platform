@@ -15,7 +15,7 @@ usage() {
 Usage: WRAPLINK_DISCARD_LAB=YES WRAPLINK_ISOLATED_LAB=YES WRAPLINK_SANITIZED_DUMP_APPROVED=YES \
   bash scripts/rehearse-financial-database.sh BACKEND_CHECKOUT SANITIZED_CUSTOM_DUMP EXPECTED_SHA256 NEW_EVIDENCE_DIR
 Uses local Docker, starts a fresh PostgreSQL 17 container on an internal network
-with no published ports, migrates to the pinned target (150 or 151), checks historical rows, restores
+with no published ports, migrates to the pinned target (150 through 152), checks historical rows, restores
 both old and upgraded dumps into new databases, and removes its containers/network.
 Requires an independently reviewed sanitized backup and a main checkout. Output
 is private; upgraded.dump is sanitized data and must be protected. Set WRAPLINK_APP_TEST=YES for offline application smoke tests. Never contacts a payment provider, or accepts production DB URLs.
@@ -46,6 +46,7 @@ bash "$here/check-financial-release.sh" "$backend"
 [[ -s "$backend/migrations/000150_proxy_session_only.up.sql" ]]
 target=150
 if [[ -s "$backend/migrations/000151_route_policy_revision.up.sql" ]]; then target=151; fi
+if [[ -s "$backend/migrations/000152_node_lifecycle.up.sql" ]]; then target=152; fi
 # Refuse to run on a Docker daemon presently hosting the production Compose project.
 [[ -z $(docker ps -q --filter label=com.docker.compose.project=wraplink) ]] || {
   echo 'STOP: a running WrapLink project exists on this Docker daemon; use a separate lab.' >&2; exit 1;
@@ -126,7 +127,7 @@ step=baseline
 restore baseline "$dump" > "$out/initial-restore.log" 2>&1
 printf 'initial_restore\t%s\n' "$(( $(date +%s%3N)-start ))" > "$out/timings.tsv"
 initial=$(version baseline)
-[[ $initial =~ ^(138|139|14[0-9]|150|151)\|false$ ]] || {
+[[ $initial =~ ^(138|139|14[0-9]|150|151|152)\|false$ ]] || {
   echo 'STOP: dirty, unknown, or out-of-scope schema version; inventory earlier migrations and review separately.' >&2; exit 1;
 }
 v=${initial%|false}

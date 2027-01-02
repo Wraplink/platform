@@ -14,6 +14,7 @@ case $(sha256sum scripts/edge-release.sha256 | cut -d' ' -f1) in
     target=150 ;;
   6b64c37e00a43d52813e3c91031105be5ed9f260342d351e3e178ee9bb4a5300) target=150 ;;
   146b97cc340c5c4d468c351199ded13ea38de4f56602936c26c15e03f1ec2e91) target=151 ;;
+  1282b84eabc86c2d667cf87f77dbee302812ab9d7cff144032b4e0cabf0aac97) target=152 ;;
   *) echo 'Unreviewed Backend migration manifest' >&2; exit 1 ;;
 esac
 diff -u <(awk '{print $2}' "${files[@]}" | sort) <(printf '%s\n' migrations/* | sort)
